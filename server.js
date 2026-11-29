@@ -11,6 +11,7 @@ const LOBBY_SECONDS = 30;
 const CALL_SECONDS = 4;
 const RESULT_SECONDS = 8;
 const MIN_PLAYERS = 1; // testing now, later 2 or more
+const LINES_TO_WIN = 2;
 
 let state = "lobby";
 let countdown = LOBBY_SECONDS;
@@ -34,22 +35,26 @@ function makeCard() {
   return card;
 }
 
-function hasBingo(card) {
-  const ok = (c, r) => card[c][r] === 0 || called.includes(card[c][r]);
+function countLines(card, marked) {
+  const ok = (c, r) => card[c][r] === 0 || marked.has(card[c][r]);
+  let lines = 0;
   for (let i = 0; i < 5; i++) {
     let row = true, col = true;
     for (let j = 0; j < 5; j++) {
       if (!ok(j, i)) row = false;
       if (!ok(i, j)) col = false;
     }
-    if (row || col) return true;
+    if (row) lines++;
+    if (col) lines++;
   }
   let d1 = true, d2 = true;
   for (let i = 0; i < 5; i++) {
     if (!ok(i, i)) d1 = false;
     if (!ok(i, 4 - i)) d2 = false;
   }
-  return d1 || d2;
+  if (d1) lines++;
+  if (d2) lines++;
+  return lines;
 }
 
 function startRound() {
@@ -132,7 +137,12 @@ wss.on("connection", (ws) => {
       return;
     }
     if (d.type === "bingo" && state === "playing" && ws.inGame && ws.card) {
-      if (hasBingo(ws.card)) {
+      const mine = new Set(ws.card.flat());
+      const src = Array.isArray(d.marks) ? d.marks : called;
+      const marked = new Set(
+        src.filter((n) => called.includes(n) && mine.has(n))
+      );
+      if (countLines(ws.card, marked) >= LINES_TO_WIN) {
         finishRound("Player " + ws.id);
       } else {
         ws.send(JSON.stringify({ type: "invalid" }));
