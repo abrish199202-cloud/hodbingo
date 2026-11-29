@@ -6,31 +6,31 @@
 <title>HodBingo</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:10px 10px 100px;-webkit-user-select:none;user-select:none}
-.stats{display:flex;gap:8px;margin-bottom:10px}
-.stat{flex:1;background:#1f2937;border-radius:10px;padding:8px;text-align:center;font-size:12px;color:#9ca3af}
-.stat b{display:block;font-size:22px;margin-top:4px;color:#4ade80}
-.main{display:flex;gap:10px}
+body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8px 60px;-webkit-user-select:none;user-select:none}
+.stats{display:flex;gap:8px;margin-bottom:8px}
+.stat{flex:1;background:#1f2937;border-radius:10px;padding:6px;text-align:center;font-size:12px;color:#9ca3af}
+.stat b{display:block;font-size:20px;margin-top:2px;color:#4ade80}
+.main{display:flex;gap:8px;align-items:flex-start}
 .board{background:#1f2937;border-radius:10px;padding:8px}
 .grid{display:grid;grid-template-columns:repeat(5,26px);gap:4px}
 .h{height:26px;border-radius:50%;text-align:center;line-height:26px;font-weight:bold;font-size:13px;color:#111}
 .n{height:26px;border-radius:50%;background:#4b5563;text-align:center;line-height:26px;font-size:11px}
 .n.on{background:#f97316}
-.right{flex:1}
-.big{background:#1f2937;border-radius:10px;padding:14px;text-align:center}
-#cur{width:100px;height:100px;border-radius:50%;border:4px solid #fff;background:#60a5fa;margin:auto;line-height:100px;font-size:34px;font-weight:bold}
-#last{margin-top:10px;display:flex;gap:6px;justify-content:center}
-.chip{padding:8px;border-radius:50%;font-size:12px;font-weight:bold;color:#111}
-#msg{margin-top:10px;background:#1f2937;border-radius:10px;padding:14px;text-align:center;color:#facc15}
-.card{background:#1f2937;border-radius:10px;padding:10px;margin-top:10px}
-#mode{display:block;margin:0 auto 8px;padding:6px 12px;border:0;border-radius:20px;background:#374151;color:#fff;font-size:13px}
-.cg{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;max-width:290px;margin:auto}
-.ch{height:28px;border-radius:8px;text-align:center;line-height:28px;font-weight:bold;font-size:14px;color:#111}
-.cc{height:38px;border-radius:8px;background:#374151;text-align:center;line-height:38px;font-size:16px;font-weight:bold}
+.right{flex:1;min-width:0}
+.big{background:#1f2937;border-radius:10px;padding:8px;text-align:center}
+#cur{width:64px;height:64px;border-radius:50%;border:4px solid #fff;background:#60a5fa;margin:auto;line-height:64px;font-size:22px;font-weight:bold}
+#last{margin-top:6px;display:flex;gap:4px;justify-content:center;min-height:28px}
+.chip{padding:6px;border-radius:50%;font-size:11px;font-weight:bold;color:#111}
+#msg{margin-top:8px;background:#1f2937;border-radius:10px;padding:8px;text-align:center;color:#facc15;font-size:13px}
+.card{background:#1f2937;border-radius:10px;padding:8px;margin-top:8px}
+#mode{display:block;width:100%;margin:0 0 8px;padding:6px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px}
+.cg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.ch{height:24px;border-radius:6px;text-align:center;line-height:24px;font-weight:bold;font-size:12px;color:#111}
+.cc{height:34px;border-radius:6px;background:#374151;text-align:center;line-height:34px;font-size:15px;font-weight:bold}
 .cc.on{background:#f97316}
 .cc.hint{box-shadow:inset 0 0 0 3px #facc15}
-#bingo{display:none;width:100%;max-width:290px;margin:10px auto 0;padding:12px;border:0;border-radius:12px;background:#22c55e;color:#fff;font-size:18px;font-weight:bold}
-#warn{text-align:center;color:#f87171;min-height:20px;margin-top:8px}
+#bingo{display:none;width:100%;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:16px;font-weight:bold}
+#warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
 </style>
 </head>
 <body>
@@ -44,13 +44,13 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:10px 
   <div class="right">
     <div class="big"><div id="cur">-</div><div id="last"></div></div>
     <div id="msg">Connecting...</div>
+    <div class="card">
+      <button id="mode" onclick="toggleAuto()">Auto marking: ON</button>
+      <div id="card"></div>
+      <button id="bingo" onclick="claim()">BINGO!</button>
+      <div id="warn"></div>
+    </div>
   </div>
-</div>
-<div class="card">
-  <button id="mode" onclick="toggleAuto()">Auto marking: ON</button>
-  <div id="card"></div>
-  <button id="bingo" onclick="claim()">BINGO!</button>
-  <div id="warn"></div>
 </div>
 <script>
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
@@ -81,7 +81,7 @@ function drawCard(s){
   if (key === lastKey) return;
   lastKey = key;
   if (!s.card) {
-    box.innerHTML = '<div style="text-align:center;color:#9ca3af">No card yet. Wait for the next game.</div>';
+    box.innerHTML = '<div style="text-align:center;color:#9ca3af;font-size:13px">No card yet. Wait for the next game.</div>';
     btn.style.display = "none";
     return;
   }
@@ -131,6 +131,7 @@ function connect(){
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (d.type === "state") draw(d);
+    else if (d.type === "full") document.getElementById("msg").textContent = "Game is full. Trying again...";
     else if (d.type === "invalid") {
       const w = document.getElementById("warn");
       w.textContent = "Not a valid BINGO yet! You need 2 lines.";
