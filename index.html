@@ -6,10 +6,19 @@
 <title>HodBingo</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
-body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8px 60px;-webkit-user-select:none;user-select:none}
+body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8px 80px;-webkit-user-select:none;user-select:none}
 .stats{display:flex;gap:8px;margin-bottom:8px}
 .stat{flex:1;background:#1f2937;border-radius:10px;padding:6px;text-align:center;font-size:12px;color:#9ca3af}
-.stat b{display:block;font-size:20px;margin-top:2px;color:#4ade80}
+.stat b{display:block;font-size:22px;margin-top:2px;color:#4ade80}
+#lobbyView{display:block}
+#gameView{display:none}
+.tb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+#mode2{padding:8px 12px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px;white-space:nowrap}
+#pickinfo{flex:1;text-align:center;font-size:15px;font-weight:bold;color:#facc15}
+#pick{display:grid;grid-template-columns:repeat(9,1fr);gap:6px}
+.pk{aspect-ratio:1;border-radius:50%;background:#374151;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:bold}
+.pk.taken{background:#f4a6a6;color:#111}
+.pk.mine{background:#22c55e;color:#fff}
 .main{display:flex;gap:8px;align-items:flex-start}
 .board{background:#1f2937;border-radius:10px;padding:8px}
 .grid{display:grid;grid-template-columns:repeat(5,26px);gap:4px}
@@ -22,12 +31,6 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 #last{margin-top:6px;display:flex;gap:4px;justify-content:center;min-height:28px}
 .chip{padding:6px;border-radius:50%;font-size:11px;font-weight:bold;color:#111}
 #msg{margin-top:8px;background:#1f2937;border-radius:10px;padding:8px;text-align:center;color:#facc15;font-size:13px}
-#pickbox{display:none;background:#1f2937;border-radius:10px;padding:8px;margin-top:8px}
-#pickhead{font-size:12px;color:#9ca3af;margin-bottom:6px;text-align:center}
-#pick{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:150px;overflow-y:auto;-webkit-overflow-scrolling:touch}
-.pk{height:28px;border-radius:6px;background:#374151;text-align:center;line-height:28px;font-size:11px;font-weight:bold}
-.pk.mine{background:#22c55e}
-.pk.taken{background:#111827;color:#4b5563}
 .card{background:#1f2937;border-radius:10px;padding:8px;margin-top:8px}
 #mode{display:block;width:100%;margin:0 0 8px;padding:6px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px}
 .cg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
@@ -42,26 +45,35 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 <body>
 <div class="stats">
   <div class="stat">ተጫዋቾች<b id="pl">0</b></div>
-  <div class="stat">ጊዜ<b id="tm">-</b></div>
-  <div class="stat">የተጠራ<b id="cl">0</b></div>
+  <div class="stat"><span id="l2">በመጠበቅ ላይ</span><b id="tm">--</b></div>
+  <div class="stat"><span id="l3">Free cards</span><b id="cl">200</b></div>
 </div>
-<div class="main">
-  <div class="board"><div class="grid" id="grid"></div></div>
-  <div class="right">
-    <div class="big"><div id="cur">-</div><div id="last"></div></div>
-    <div id="msg">Connecting...</div>
-    <div id="pickbox">
-      <div id="pickhead">Choose your card (1-200)</div>
-      <div id="pick"></div>
-    </div>
-    <div class="card">
-      <button id="mode" onclick="toggleAuto()">Auto marking: ON</button>
-      <div id="card"></div>
-      <button id="bingo" onclick="claim()">BINGO!</button>
-      <div id="warn"></div>
+
+<div id="lobbyView">
+  <div class="tb">
+    <button id="mode2" onclick="toggleAuto()">Auto marking: ON</button>
+    <div id="pickinfo">Connecting...</div>
+  </div>
+  <div id="pick"></div>
+  <div id="warn2" style="text-align:center;color:#f87171;min-height:18px;margin-top:8px;font-size:13px"></div>
+</div>
+
+<div id="gameView">
+  <div class="main">
+    <div class="board"><div class="grid" id="grid"></div></div>
+    <div class="right">
+      <div class="big"><div id="cur">-</div><div id="last"></div></div>
+      <div id="msg"></div>
+      <div class="card">
+        <button id="mode" onclick="toggleAuto()">Auto marking: ON</button>
+        <div id="card"></div>
+        <button id="bingo" onclick="claim()">BINGO!</button>
+        <div id="warn"></div>
+      </div>
     </div>
   </div>
 </div>
+
 <script>
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
@@ -75,9 +87,9 @@ for (let n=1;n<=200;n++) ph += '<div class="pk" id="p'+n+'" data-n="'+n+'">'+n+'
 document.getElementById("pick").innerHTML = ph;
 function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
 function warn(t){
-  const w = document.getElementById("warn");
-  w.textContent = t;
-  setTimeout(()=>{ w.textContent = ""; }, 3000);
+  document.getElementById("warn").textContent = t;
+  document.getElementById("warn2").textContent = t;
+  setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 document.getElementById("pick").addEventListener("click", function(e){
@@ -88,7 +100,9 @@ document.getElementById("pick").addEventListener("click", function(e){
 });
 function toggleAuto(){
   auto = !auto;
-  document.getElementById("mode").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF (tap numbers)";
+  const t = auto ? "Auto marking: ON" : "Auto marking: OFF (tap numbers)";
+  document.getElementById("mode").textContent = t;
+  document.getElementById("mode2").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF";
   lastKey = "";
   if (lastS) drawCard(lastS);
 }
@@ -100,14 +114,14 @@ document.getElementById("card").addEventListener("click", function(e){
   drawCard(lastS);
 });
 function drawPicker(s){
-  const box = document.getElementById("pickbox");
-  if (s.state !== "lobby") { box.style.display = "none"; return; }
-  box.style.display = "block";
   const t = new Set(s.taken);
   for (let n=1;n<=200;n++){
     document.getElementById("p"+n).className = "pk" + (n===s.myCard ? " mine" : (t.has(n) ? " taken" : ""));
   }
-  document.getElementById("pickhead").textContent = s.myCard ? "Your card: #"+s.myCard+" (tap another to change)" : "Choose your card (1-200)";
+  let info;
+  if (s.myCard) info = "Your card: #" + s.myCard + " (tap another to change)";
+  else info = "Choose your card number";
+  document.getElementById("pickinfo").textContent = info;
 }
 function drawCard(s){
   const box = document.getElementById("card");
@@ -116,7 +130,7 @@ function drawCard(s){
   if (key === lastKey) return;
   lastKey = key;
   if (!s.card) {
-    box.innerHTML = '<div style="text-align:center;color:#9ca3af;font-size:13px">' + (s.state==="lobby" ? "Pick a card number above." : "You are not playing this round. Pick a card next round.") + '</div>';
+    box.innerHTML = '<div style="text-align:center;color:#9ca3af;font-size:13px">You are not playing this round. Pick a card next round.</div>';
     btn.style.display = "none";
     return;
   }
@@ -137,24 +151,35 @@ function drawCard(s){
 }
 function draw(s){
   lastS = s;
-  if (s.state === "lobby" && marks.size) marks.clear();
-  for(let n=1;n<=75;n++) document.getElementById("n"+n).className="n";
-  s.called.forEach(n=>document.getElementById("n"+n).className="n on");
+  const lobby = s.state === "lobby";
+  if (lobby && marks.size) marks.clear();
+  document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
+  document.getElementById("gameView").style.display = lobby ? "none" : "block";
   document.getElementById("pl").textContent = s.players;
-  document.getElementById("cl").textContent = s.called.length;
-  document.getElementById("tm").textContent = s.state==="lobby" ? s.countdown : "▶";
-  const cur = document.getElementById("cur");
-  if (s.called.length) { const t = tag(s.called[s.called.length-1]); cur.textContent = t.t; cur.style.background = t.c; }
-  else { cur.textContent = "-"; cur.style.background = "#60a5fa"; }
-  document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
-  const msg = document.getElementById("msg");
-  if (s.state==="lobby") msg.textContent = s.players===0 ? "Pick a card to start the game" : "Next game starts in "+s.countdown+" seconds";
-  else if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
-  else if (s.winner===null) msg.textContent = "No winner this round";
-  else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won!";
-  else msg.textContent = s.winner+" won!";
-  drawPicker(s);
-  drawCard(s);
+  if (lobby) {
+    document.getElementById("l2").textContent = "በመጠበቅ ላይ";
+    document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
+    document.getElementById("l3").textContent = "Free cards";
+    document.getElementById("cl").textContent = 200 - s.taken.length;
+    drawPicker(s);
+  } else {
+    document.getElementById("l2").textContent = "ጊዜ";
+    document.getElementById("tm").textContent = "▶";
+    document.getElementById("l3").textContent = "የተጠራ";
+    document.getElementById("cl").textContent = s.called.length;
+    for(let n=1;n<=75;n++) document.getElementById("n"+n).className="n";
+    s.called.forEach(n=>document.getElementById("n"+n).className="n on");
+    const cur = document.getElementById("cur");
+    if (s.called.length) { const t = tag(s.called[s.called.length-1]); cur.textContent = t.t; cur.style.background = t.c; }
+    else { cur.textContent = "-"; cur.style.background = "#60a5fa"; }
+    document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
+    const msg = document.getElementById("msg");
+    if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
+    else if (s.winner===null) msg.textContent = "No winner this round";
+    else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won!";
+    else msg.textContent = s.winner+" won!";
+    drawCard(s);
+  }
 }
 function claim(){
   const m = { type: "bingo" };
