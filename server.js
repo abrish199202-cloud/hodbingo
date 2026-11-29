@@ -1,20 +1,24 @@
-bot.on('contact', (msg) => {
+bot.onText(/\/start/, (msg) => {
     const chatId = msg.chat.id;
-    const phoneNumber = msg.contact.phone_number;
-    
-    // Save the phone number to your database here!
+    // Get the user's name
+    const firstName = msg.from.first_name; 
 
-    // Send the success message AND the Start Game button
+    // Create the special button that asks for the phone number
+    const options = {
+        reply_markup: {
+            keyboard: [
+                [{ text: "✅ Share Contact to Register", request_contact: true }] 
+                // The request_contact: true is what forces Telegram to ask for the number!
+            ],
+            resize_keyboard: true,
+            one_time_keyboard: true
+        }
+    };
+
+    // Send the greeting and the button
     bot.sendMessage(
         chatId, 
-        "✅ Registration successful!", 
-        {
-            reply_markup: {
-                keyboard: [
-                    [{ text: "🎮 Start Game" }] // This adds the button at the bottom
-                ],
-                resize_keyboard: true
-            }
-        }
+        `Hello, ${firstName}! 👋\nPlease share your phone number to register your account:`, 
+        options
     );
 });
