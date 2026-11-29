@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HodBingo</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:10px}
+.stats{display:flex;gap:8px;margin-bottom:10px}
+.stat{flex:1;background:#1f2937;border-radius:10px;padding:8px;text-align:center;font-size:12px;color:#9ca3af}
+.stat b{display:block;font-size:22px;margin-top:4px;color:#4ade80}
+.main{display:flex;gap:10px}
+.board{background:#1f2937;border-radius:10px;padding:8px}
+.grid{display:grid;grid-template-columns:repeat(5,26px);gap:4px}
+.h{height:26px;border-radius:50%;text-align:center;line-height:26px;font-weight:bold;font-size:13px;color:#111}
+.n{height:26px;border-radius:50%;background:#4b5563;text-align:center;line-height:26px;font-size:11px}
+.n.on{background:#f97316}
+.right{flex:1}
+.big{background:#1f2937;border-radius:10px;padding:14px;text-align:center}
+#cur{width:100px;height:100px;border-radius:50%;border:4px solid #fff;background:#60a5fa;margin:auto;line-height:100px;font-size:34px;font-weight:bold}
+#last{margin-top:10px;display:flex;gap:6px;justify-content:center}
+.chip{padding:8px;border-radius:50%;font-size:12px;font-weight:bold;color:#111}
+#msg{margin-top:10px;background:#1f2937;border-radius:10px;padding:14px;text-align:center;color:#facc15}
+</style>
+</head>
+<body>
+<div class="stats">
+  <div class="stat">ተጫዋቾች<b id="pl">0</b></div>
+  <div class="stat">ጊዜ<b id="tm">-</b></div>
+  <div class="stat">የተጠራ<b id="cl">0</b></div>
+</div>
+<div class="main">
+  <div class="board"><div class="grid" id="grid"></div></div>
+  <div class="right">
+    <div class="big"><div id="cur">-</div><div id="last"></div></div>
+    <div id="msg">Connecting...</div>
+  </div>
+</div>
+<script>
+if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
+const L = ["B","I","N","G","O"];
+const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
+const grid = document.getElementById("grid");
+L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
+for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
+function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
+function draw(s){
+  for(let n=1;n<=75;n++) document.getElementById("n"+n).className="n";
+  s.called.forEach(n=>document.getElementById("n"+n).className="n on");
+  document.getElementById("pl").textContent=s.players;
+  document.getElementById("cl").textContent=s.called.length;
+  document.getElementById("tm").textContent=s.state==="lobby"?s.countdown:"▶";
+  const cur=document.getElementById("cur");
+  if(s.called.length){ const t=tag(s.called[s.called.length-1]); cur.textContent=t.t; cur.style.background=t.c; }
+  else { cur.textContent="-"; cur.style.background="#60a5fa"; }
+  document.getElementById("last").innerHTML=s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
+  document.getElementById("msg").textContent=s.state==="lobby"?"Next game starts in "+s.countdown+" seconds":"Game is running...";
+}
+function connect(){
+  const ws=new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
+  ws.onmessage=e=>draw(JSON.parse(e.data));
+  ws.onclose=()=>setTimeout(connect,2000);
+}
+connect();
+</script>
+</body>
+</html>
