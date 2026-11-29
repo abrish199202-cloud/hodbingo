@@ -12,6 +12,7 @@ const CALL_SECONDS = 4;
 const RESULT_SECONDS = 8;
 const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
+const MAX_CARDS = 200;
 
 let state = "lobby";
 let countdown = LOBBY_SECONDS;
@@ -19,21 +20,32 @@ let pool = [];
 let called = [];
 let tick = 0;
 let winner = null;
-let nextId = 1;
+const owners = {}; // card number -> player
 
-function makeCard() {
+function rng(seed) {
+  return function () {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeCard(rand) {
   const card = [];
   for (let c = 0; c < 5; c++) {
     const nums = Array.from({ length: 15 }, (_, i) => c * 15 + i + 1);
     const col = [];
     for (let r = 0; r < 5; r++) {
-      col.push(nums.splice(Math.floor(Math.random() * nums.length), 1)[0]);
+      col.push(nums.splice(Math.floor(rand() * nums.length), 1)[0]);
     }
     card.push(col);
   }
   card[2][2] = 0; // free center
   return card;
 }
+
+const CARDS = Array.from({ length: MAX_CARDS }, (_, i) => makeCard(rng(i + 1)));
 
 function countLines(card, marked) {
   const ok = (c, r) => card[c][r] === 0 || marked.has(card[c][r]);
@@ -57,6 +69,15 @@ function countLines(card, marked) {
   return lines;
 }
 
+function playerCount() {
+  return Object.keys(owners).length;
+}
+
+function release(ws) {
+  if (ws.cardNo && owners[ws.cardNo] === ws) delete owners[ws.cardNo];
+  ws.cardNo = 0;
+}
+
 function startRound() {
   state = "playing";
   called = [];
@@ -76,9 +97,9 @@ function backToLobby() {
   countdown = LOBBY_SECONDS;
   called = [];
   winner = null;
+  Object.keys(owners).forEach((k) => delete owners[k]);
   wss.clients.forEach((c) => {
-    c.card = makeCard();
-    c.inGame = true;
+    c.cardNo = 0;
   });
 }
 
@@ -89,6 +110,7 @@ function callNext() {
 }
 
 function broadcast() {
+  const taken = Object.keys(owners).map(Number);
   wss.clients.forEach((c) => {
     if (c.readyState !== 1) return;
     c.send(
@@ -97,11 +119,12 @@ function broadcast() {
         state,
         countdown,
         called,
-        players: wss.clients.size,
+        players: taken.length,
+        taken,
         winner,
-        card: c.card,
-        inGame: c.inGame,
-        me: c.id,
+        card: c.cardNo ? CARDS[c.cardNo - 1] : null,
+        myCard: c.cardNo,
+        inGame: c.cardNo > 0,
       })
     );
   });
@@ -109,15 +132,19 @@ function broadcast() {
 
 setInterval(() => {
   if (state === "lobby") {
-    if (wss.clients.size >= MIN_PLAYERS) {
+    if (playerCount() >= MIN_PLAYERS) {
       countdown--;
       if (countdown <= 0) startRound();
     } else {
       countdown = LOBBY_SECONDS;
     }
   } else if (state === "playing") {
-    tick++;
-    if (tick % CALL_SECONDS === 0) callNext();
+    if (playerCount() === 0) {
+      backToLobby();
+    } else {
+      tick++;
+      if (tick % CALL_SECONDS === 0) callNext();
+    }
   } else if (state === "result") {
     countdown--;
     if (countdown <= 0) backToLobby();
@@ -126,9 +153,8 @@ setInterval(() => {
 }, 1000);
 
 wss.on("connection", (ws) => {
-  ws.id = nextId++;
-  ws.inGame = state === "lobby";
-  ws.card = ws.inGame ? makeCard() : null;
+  ws.cardNo = 0;
+  ws.on("close", () => release(ws));
   ws.on("message", (m) => {
     let d;
     try {
@@ -136,14 +162,26 @@ wss.on("connection", (ws) => {
     } catch (e) {
       return;
     }
-    if (d.type === "bingo" && state === "playing" && ws.inGame && ws.card) {
-      const mine = new Set(ws.card.flat());
+    if (d.type === "pick" && state === "lobby") {
+      const n = Number(d.n);
+      if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
+      if (owners[n] && owners[n] !== ws) {
+        ws.send(JSON.stringify({ type: "taken" }));
+        return;
+      }
+      release(ws);
+      owners[n] = ws;
+      ws.cardNo = n;
+      broadcast();
+    } else if (d.type === "bingo" && state === "playing" && ws.cardNo) {
+      const card = CARDS[ws.cardNo - 1];
+      const mine = new Set(card.flat());
       const src = Array.isArray(d.marks) ? d.marks : called;
       const marked = new Set(
         src.filter((n) => called.includes(n) && mine.has(n))
       );
-      if (countLines(ws.card, marked) >= LINES_TO_WIN) {
-        finishRound("Player " + ws.id);
+      if (countLines(card, marked) >= LINES_TO_WIN) {
+        finishRound("Card " + ws.cardNo);
       } else {
         ws.send(JSON.stringify({ type: "invalid" }));
       }
