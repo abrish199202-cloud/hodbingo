@@ -38,7 +38,7 @@ let dbOk = false;
 
 const LOBBY_SECONDS = 30;
 const CALL_SECONDS = 4;
-const RESULT_SECONDS = 8;
+const RESULT_SECONDS = 10;
 const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
@@ -51,6 +51,8 @@ const MAX_DEPOSIT = 10000;
 const MAX_BALANCE = 100000;
 const wallets = {};
 const registered = {}; // telegram id -> true
+const names = {}; // telegram id -> first name
+let houseTotal = 0;
 
 let state = "lobby";
 let countdown = LOBBY_SECONDS;
@@ -60,6 +62,7 @@ let tick = 0;
 let winner = null;
 let nextId = 1;
 let roundPrize = 0;
+let roundHouse = 0;
 let roundKeys = [];
 const owners = {}; // card number -> player
 
@@ -88,7 +91,11 @@ function save(cmds) {
 
 async function loadDb() {
   if (!DB_ON) return;
-  const res = await dbPipe([["HGETALL", "wallets"], ["HGETALL", "registered"]]);
+  const res = await dbPipe([
+    ["HGETALL", "wallets"],
+    ["HGETALL", "registered"],
+    ["HGET", "stats", "house"],
+  ]);
   if (!res || !Array.isArray(res) || !res[0] || res[0].error) {
     console.log("DB load failed");
     return;
@@ -107,7 +114,12 @@ async function loadDb() {
   });
   Object.keys(r).forEach((k) => {
     registered[k] = true;
+    try {
+      const rec = JSON.parse(r[k]);
+      if (rec && rec.n) names[k] = rec.n;
+    } catch (e) {}
   });
+  houseTotal = Number(res[2] && res[2].result) || 0;
   dbOk = true;
   console.log(
     "DB loaded:",
@@ -224,6 +236,11 @@ const playMarkup = () => ({
   inline_keyboard: [[{ text: "🎮 Start Game", web_app: { url: PUBLIC_URL } }]],
 });
 
+const hostMarkup = () =>
+  HOST_USERNAME
+    ? { inline_keyboard: [[{ text: "Contact host", url: "https://t.me/" + HOST_USERNAME }]] }
+    : undefined;
+
 const contactMarkup = {
   keyboard: [[{ text: "✅ Share Contact to Register", request_contact: true }]],
   resize_keyboard: true,
@@ -245,6 +262,7 @@ async function handleUpdate(u) {
   const chatId = m.chat.id;
   const name = m.from.first_name || m.from.username || "Player";
   if (BLOCKED.has(id)) return;
+  names[id] = name;
 
   // the player shared a contact
   if (m.contact) {
@@ -295,7 +313,7 @@ async function handleUpdate(u) {
       const res = await dbPipe([["LRANGE", "hist:" + id, "0", "4"]]);
       const rows = (res && res[0] && res[0].result) || [];
       if (rows.length) {
-        const names = {
+        const labels = {
           entry: "Game entry",
           win: "Won",
           refund: "Refund",
@@ -310,7 +328,7 @@ async function handleUpdate(u) {
                 .toISOString()
                 .slice(5, 16)
                 .replace("T", " ");
-              return when + "  " + (e.d > 0 ? "+" : "") + e.d + " Birr  " + (names[e.w] || e.w);
+              return when + "  " + (e.d > 0 ? "+" : "") + e.d + " Birr  " + (labels[e.w] || e.w);
             } catch (err) {
               return "";
             }
@@ -319,20 +337,21 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only,  real money.)" + extra);
   }
   if (cmd === "/deposit") {
-    const markup = HOST_USERNAME
-      ? { inline_keyboard: [[{ text: "Contact host", url: "https://t.me/" + HOST_USERNAME }]] }
-      : undefined;
     return say(
       chatId,
       "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
-      markup
+      hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
-    return say(chatId, "🏧 Demo Birr is not real money and can't be withdrawn.");
+    return say(
+      chatId,
+      "🏧 Demo Birr is  real money and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      hostMarkup()
+    );
   }
   return say(chatId, "Please choose a command from the Menu, or tap /play to start.");
 }
@@ -428,6 +447,7 @@ function handleAuth(ws, initData) {
   ws.authed = true;
   ws.tgId = id;
   ws.tgName = u.first_name || u.username || "Player";
+  names[id] = ws.tgName;
   console.log("JOIN", id, ws.tgName, u.username || "");
   broadcast();
 }
@@ -462,6 +482,7 @@ function startRound() {
   save(batch);
   const potTotal = payers.length * STAKE;
   roundPrize = potTotal - Math.floor((potTotal * HOUSE_PERCENT) / 100);
+  roundHouse = potTotal - roundPrize;
   state = "playing";
   called = [];
   tick = 0;
@@ -481,7 +502,7 @@ function finishRound(w) {
   state = "result";
   winner = w;
   countdown = RESULT_SECONDS;
-  save([
+  const cmds = [
     [
       "LPUSH",
       "rounds",
@@ -489,12 +510,18 @@ function finishRound(w) {
         t: Date.now(),
         n: n,
         prize: w ? w.prize : 0,
+        house: w ? roundHouse : 0,
         card: w ? w.card : 0,
         who: w ? w.name : "",
         id: w ? w.id : "",
       }),
     ],
-  ]);
+  ];
+  if (w) {
+    houseTotal += roundHouse;
+    cmds.push(["HINCRBY", "stats", "house", String(roundHouse)]);
+  }
+  save(cmds);
   if (!w) refundRound();
 }
 
@@ -504,6 +531,7 @@ function backToLobby() {
   called = [];
   winner = null;
   roundPrize = 0;
+  roundHouse = 0;
   roundKeys = [];
   Object.keys(owners).forEach((k) => delete owners[k]);
   wss.clients.forEach((c) => {
@@ -524,12 +552,32 @@ function broadcast() {
     state === "lobby"
       ? potNow - Math.floor((potNow * HOUSE_PERCENT) / 100)
       : roundPrize;
-  const roster = [];
+
+  // list for the host: every player with a balance, online ones first
+  let roster;
+  let onlineCount = 0;
+  const online = {};
   wss.clients.forEach((c) => {
     if (c.authed && c.tgId) {
-      roster.push({ id: c.tgId, name: c.tgName || "Player", balance: balanceOf(c) });
+      online[c.tgId] = c;
+      onlineCount++;
     }
   });
+  const hasAdmin = Object.keys(online).some((k) => ADMINS.has(k));
+  if (hasAdmin) {
+    const ids = new Set(Object.keys(wallets).filter((k) => !k.startsWith("anon")));
+    Object.keys(online).forEach((k) => ids.add(k));
+    roster = Array.from(ids).map((k) => ({
+      id: k,
+      name: names[k] || (online[k] && online[k].tgName) || "Player",
+      balance: wallets[k] === undefined ? START_BALANCE : wallets[k],
+      online: !!online[k],
+      card: online[k] ? online[k].cardNo : 0,
+    }));
+    roster.sort((a, b) => (b.online - a.online) || (b.balance - a.balance));
+    roster = roster.slice(0, 300);
+  }
+
   wss.clients.forEach((c) => {
     if (c.readyState !== 1 || !c.authed) return;
     const isAdmin = !!c.tgId && ADMINS.has(c.tgId);
@@ -553,6 +601,8 @@ function broadcast() {
         housePercent: HOUSE_PERCENT,
         isAdmin: isAdmin,
         roster: isAdmin ? roster : undefined,
+        houseTotal: isAdmin ? houseTotal : undefined,
+        onlineCount: isAdmin ? onlineCount : undefined,
       })
     );
   });
@@ -596,7 +646,7 @@ wss.on("connection", (ws) => {
     if (d.type === "auth") return handleAuth(ws, d.initData);
     if (!ws.authed) return;
     if (d.type === "deposit") {
-      // only the host can add (or remove) demo Birr
+      // only the host can add (or remove)  Birr
       if (!ws.tgId || !ADMINS.has(ws.tgId)) {
         sendTo(ws, { type: "notadmin" });
         return;
