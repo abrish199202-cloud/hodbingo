@@ -22,6 +22,12 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 #last{margin-top:6px;display:flex;gap:4px;justify-content:center;min-height:28px}
 .chip{padding:6px;border-radius:50%;font-size:11px;font-weight:bold;color:#111}
 #msg{margin-top:8px;background:#1f2937;border-radius:10px;padding:8px;text-align:center;color:#facc15;font-size:13px}
+#pickbox{display:none;background:#1f2937;border-radius:10px;padding:8px;margin-top:8px}
+#pickhead{font-size:12px;color:#9ca3af;margin-bottom:6px;text-align:center}
+#pick{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;max-height:150px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.pk{height:28px;border-radius:6px;background:#374151;text-align:center;line-height:28px;font-size:11px;font-weight:bold}
+.pk.mine{background:#22c55e}
+.pk.taken{background:#111827;color:#4b5563}
 .card{background:#1f2937;border-radius:10px;padding:8px;margin-top:8px}
 #mode{display:block;width:100%;margin:0 0 8px;padding:6px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px}
 .cg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
@@ -44,6 +50,10 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
   <div class="right">
     <div class="big"><div id="cur">-</div><div id="last"></div></div>
     <div id="msg">Connecting...</div>
+    <div id="pickbox">
+      <div id="pickhead">Choose your card (1-200)</div>
+      <div id="pick"></div>
+    </div>
     <div class="card">
       <button id="mode" onclick="toggleAuto()">Auto marking: ON</button>
       <div id="card"></div>
@@ -60,7 +70,22 @@ let ws, auto = true, marks = new Set(), lastKey = "", lastS = null;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
+let ph = "";
+for (let n=1;n<=200;n++) ph += '<div class="pk" id="p'+n+'" data-n="'+n+'">'+n+'</div>';
+document.getElementById("pick").innerHTML = ph;
 function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
+function warn(t){
+  const w = document.getElementById("warn");
+  w.textContent = t;
+  setTimeout(()=>{ w.textContent = ""; }, 3000);
+}
+function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+document.getElementById("pick").addEventListener("click", function(e){
+  const n = Number(e.target.getAttribute("data-n"));
+  if (!n || !lastS || lastS.state !== "lobby") return;
+  if (lastS.taken.includes(n) && lastS.myCard !== n) { warn("That card is taken."); return; }
+  send({ type: "pick", n: n });
+});
 function toggleAuto(){
   auto = !auto;
   document.getElementById("mode").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF (tap numbers)";
@@ -74,6 +99,16 @@ document.getElementById("card").addEventListener("click", function(e){
   lastKey = "";
   drawCard(lastS);
 });
+function drawPicker(s){
+  const box = document.getElementById("pickbox");
+  if (s.state !== "lobby") { box.style.display = "none"; return; }
+  box.style.display = "block";
+  const t = new Set(s.taken);
+  for (let n=1;n<=200;n++){
+    document.getElementById("p"+n).className = "pk" + (n===s.myCard ? " mine" : (t.has(n) ? " taken" : ""));
+  }
+  document.getElementById("pickhead").textContent = s.myCard ? "Your card: #"+s.myCard+" (tap another to change)" : "Choose your card (1-200)";
+}
 function drawCard(s){
   const box = document.getElementById("card");
   const btn = document.getElementById("bingo");
@@ -81,7 +116,7 @@ function drawCard(s){
   if (key === lastKey) return;
   lastKey = key;
   if (!s.card) {
-    box.innerHTML = '<div style="text-align:center;color:#9ca3af;font-size:13px">No card yet. Wait for the next game.</div>';
+    box.innerHTML = '<div style="text-align:center;color:#9ca3af;font-size:13px">' + (s.state==="lobby" ? "Pick a card number above." : "You are not playing this round. Pick a card next round.") + '</div>';
     btn.style.display = "none";
     return;
   }
@@ -113,30 +148,26 @@ function draw(s){
   else { cur.textContent = "-"; cur.style.background = "#60a5fa"; }
   document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
   const msg = document.getElementById("msg");
-  if (s.state==="lobby") msg.textContent = "Next game starts in "+s.countdown+" seconds";
-  else if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Wait for the next game";
+  if (s.state==="lobby") msg.textContent = s.players===0 ? "Pick a card to start the game" : "Next game starts in "+s.countdown+" seconds";
+  else if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
   else if (s.winner===null) msg.textContent = "No winner this round";
-  else if (s.winner==="Player "+s.me) msg.textContent = "🎉 You won!";
+  else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won!";
   else msg.textContent = s.winner+" won!";
+  drawPicker(s);
   drawCard(s);
 }
 function claim(){
-  if (!ws || ws.readyState !== 1) return;
   const m = { type: "bingo" };
   if (!auto) m.marks = Array.from(marks);
-  ws.send(JSON.stringify(m));
+  send(m);
 }
 function connect(){
   ws = new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (d.type === "state") draw(d);
-    else if (d.type === "full") document.getElementById("msg").textContent = "Game is full. Trying again...";
-    else if (d.type === "invalid") {
-      const w = document.getElementById("warn");
-      w.textContent = "Not a valid BINGO yet! You need 2 lines.";
-      setTimeout(()=>{ w.textContent = ""; }, 3000);
-    }
+    else if (d.type === "taken") warn("That card was just taken.");
+    else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
   };
   ws.onclose = () => setTimeout(connect, 2000);
 }
