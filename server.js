@@ -86,7 +86,7 @@ async function dbPipe(cmds) {
 }
 
 function save(cmds) {
-  return dbPipe(cmds);
+  if (dbOk && cmds.length) dbPipe(cmds);
 }
 
 async function loadDb() {
@@ -96,7 +96,7 @@ async function loadDb() {
     ["HGETALL", "registered"],
     ["HGET", "stats", "house"],
   ]);
-  if (!res || !res[0] || res[0].error) {
+  if (!res || !Array.isArray(res) || !res[0] || res[0].error) {
     console.log("DB load failed");
     return;
   }
@@ -146,7 +146,6 @@ function addBalance(key, delta, why, batch) {
   return next;
 }
 
-// ---------- Cards ----------
 function rng(seed) {
   return function () {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -194,9 +193,8 @@ function countLines(card, marked) {
   return lines;
 }
 
-// ---------- Player helpers ----------
 function walletKey(ws) {
-  return ws.tgId ? String(ws.tgId) : "anon" + ws.wid;
+  return ws.tgId || "anon" + ws.wid;
 }
 
 function balanceOf(ws) {
@@ -235,7 +233,7 @@ function say(chatId, text, markup) {
 }
 
 const playMarkup = () => ({
-  inline_keyboard: [[{ text: "ð® Start Game", web_app: { url: PUBLIC_URL } }]],
+  inline_keyboard: [[{ text: "🎮 Start Game", web_app: { url: PUBLIC_URL } }]],
 });
 
 const hostMarkup = () =>
@@ -244,7 +242,7 @@ const hostMarkup = () =>
     : undefined;
 
 const contactMarkup = {
-  keyboard: [[{ text: "â Share Contact to Register", request_contact: true }]],
+  keyboard: [[{ text: "✅ Share Contact to Register", request_contact: true }]],
   resize_keyboard: true,
   one_time_keyboard: true,
 };
@@ -252,24 +250,25 @@ const contactMarkup = {
 function askRegister(chatId, name) {
   return say(
     chatId,
-    "Hello, " + name + "! ð\nPlease share your phone number to register your account:",
+    "Hello, " + name + "! 👋\nPlease share your phone number to register your account:",
     contactMarkup
   );
 }
 
 async function handleUpdate(u) {
   const m = u && u.message;
-  if (!m || !m.chat || m.chat.type !== "private" || !m.from) return;
+  if (!m || !m.from || !m.chat || m.chat.type !== "private") return;
   const id = String(m.from.id);
   const chatId = m.chat.id;
-  const name = m.from.first_name || "Player";
+  const name = m.from.first_name || m.from.username || "Player";
+  if (BLOCKED.has(id)) return;
+  names[id] = name;
 
   // the player shared a contact
   if (m.contact) {
     if (m.contact.user_id && String(m.contact.user_id) === id) {
       const first = !registered[id];
       registered[id] = true;
-      names[id] = name;
       if (first) {
         save([
           [
@@ -287,7 +286,7 @@ async function handleUpdate(u) {
       }
       await say(
         chatId,
-        "â Registration successful!" + bonus + "\nTap below to start playing:",
+        "✅ Registration successful!" + bonus + "\nTap below to start playing:",
         playMarkup()
       );
     } else {
@@ -299,11 +298,11 @@ async function handleUpdate(u) {
   const cmd = (m.text || "").trim().split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (cmd === "/start") {
-    if (registered[id]) {
-      return say(chatId, "Welcome back, " + name + "! ð\nTap below to play:", playMarkup());
-    }
-    return askRegister(chatId, name);
+    if (!registered[id]) return askRegister(chatId, name);
+    return say(chatId, "Welcome back, " + name + "! 👋\nTap below to start playing:", playMarkup());
   }
+  if (!registered[id]) return askRegister(chatId, name);
+
   if (cmd === "/play") {
     return say(chatId, "Tap below to play:", playMarkup());
   }
@@ -338,62 +337,19 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "ð° Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
   if (cmd === "/deposit") {
-    return say var finalAmount = User.getProperty(“temp_amount”);
-var finalWallet = User.getProperty(“temp_wallet”);
-var userBalance = Libs.ResourcesLib.userRes(“balance”);
-
-if (userBalance.value() < finalAmount) {
-    Bot.sendMessage(“Transaction failed. Balance mismatch.”);
-    return;
-}
-
-// Deduct balance
-userBalance.remove(finalAmount);
-
-var username = user.username ? “@“ + user.username : “No Username”;
-var userId = user.telegramid;
-
-// Admin log message
-var adminReportText = “📥 *New Withdrawal Request!*\n\n” +
-                     “• *User:* “ + username + “\n” +
-                     “• *ID:* `” + userId + “`\n” +
-                     “• *Method/Wallet:* `” + finalWallet + “`\n” +
-                     “• *Requested Amount:* “ + finalAmount + “ ETB”;
-
-// Public channel message
-var channelLogText = “💸 *New Withdrawal Broadcast*\n\n” +
-                     “• *User:* “ + username + “\n” +
-                     “• *Amount:* “ + finalAmount + “ ETB” +
-                     “• *Status:* Pending Admin Approval”;
-
-// Send notifications using your exact admin ID:1300296661
-Bot.sendMessageToChatWithId(“2022805638”, adminReportText);
-Bot.sendMessageToChatWithId(“@auratech_et”, channelLogText);
-
-// Inline keyboard to safely return to the dashboard from this confirmation screen
-var finishKeyboard = [
-    [{ text: “⬅️ Return to Main Menu”, callback_data: “cmd_main_menu” }]
-];
-
-// Clean UI response updating via editMessageText
-Api.editMessageText({
-    chat_id: chat.chatid,
-    message_id: request.message.message_id,
-    text: “✅ *Your withdrawal request has been submitted successfully!*\n\nIt has been forwarded to administration. Your balance was updated.”,
-    parse_mode: “Markdown”,
-    reply_markup: { inline_keyboard: finishKeyboard }
-});
-
-// Clear temporary session variables
-User.setProperty(“temp_amount”, null);
-User.setProperty(“temp_wallet”, null);}
+    return say(
+      chatId,
+      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      hostMarkup()
+    );
+  }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "ð§ Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -424,31 +380,34 @@ async function setupBot() {
   await tg("setMyCommands", {
     commands: [
       { command: "start", description: "Start the bot" },
-      { command: "play", description: "ð® Play Game" },
-      { command: "balance", description: "ð° Check Balance" },
-      { command: "deposit", description: "ðµ Deposit" },
-      { command: "withdrawal", description: "ð§ Withdraw" },
+      { command: "play", description: "🎮 Play Game" },
+      { command: "balance", description: "💰 Check Balance" },
+      { command: "deposit", description: "💵 Deposit" },
+      { command: "withdrawal", description: "🏧 Withdraw" },
     ],
   });
   await tg("setChatMenuButton", { menu_button: { type: "commands" } });
   console.log("Bot chat is ready");
 }
 
-// ---------- Telegram login check (game screen) ----------
+// Checks that the player really comes from Telegram
 function verifyInitData(initData) {
   try {
     const params = new URLSearchParams(initData);
     const hash = params.get("hash");
     if (!hash) return null;
     params.delete("hash");
-    const dataCheck = Array.from(params.entries())
+    const check = Array.from(params.entries())
       .map(([k, v]) => k + "=" + v)
       .sort()
       .join("\n");
-    const secret = crypto.createHmac("sha256", "WebAppData").update(BOT_TOKEN).digest();
-    const calc = crypto.createHmac("sha256", secret).update(dataCheck).digest("hex");
+    const secret = crypto
+      .createHmac("sha256", "WebAppData")
+      .update(BOT_TOKEN)
+      .digest();
+    const calc = crypto.createHmac("sha256", secret).update(check).digest("hex");
     if (calc !== hash) return null;
-    const age = Math.floor(Date.now() / 1000) - Number(params.get("auth_date") || 0);
+    const age = Date.now() / 1000 - Number(params.get("auth_date") || 0);
     if (age > 86400) return null;
     return JSON.parse(params.get("user") || "null");
   } catch (e) {
@@ -487,14 +446,12 @@ function handleAuth(ws, initData) {
   });
   ws.authed = true;
   ws.tgId = id;
-  ws.tgName = u.first_name || "Player";
-  if (wallets[id] === undefined) wallets[id] = START_BALANCE;
+  ws.tgName = u.first_name || u.username || "Player";
   names[id] = ws.tgName;
   console.log("JOIN", id, ws.tgName, u.username || "");
   broadcast();
 }
 
-// ---------- Game rounds ----------
 function playerCount() {
   return Object.keys(owners).length;
 }
@@ -586,23 +543,6 @@ function callNext() {
   if (pool.length === 0) return finishRound(null);
   const i = Math.floor(Math.random() * pool.length);
   called.push(pool.splice(i, 1)[0]);
-
-  // auto-win: the round stops as soon as any card has enough lines
-  const calledSet = new Set(called);
-  const nos = Object.keys(owners).map(Number).sort((a, b) => a - b);
-  for (const no of nos) {
-    const p = owners[no];
-    if (p && countLines(CARDS[no - 1], calledSet) >= LINES_TO_WIN) {
-      addBalance(walletKey(p), roundPrize, "win");
-      finishRound({
-        card: no,
-        name: p.tgName || "Player",
-        prize: roundPrize,
-        id: p.tgId || "",
-      });
-      return;
-    }
-  }
 }
 
 function broadcast() {
@@ -629,7 +569,7 @@ function broadcast() {
     Object.keys(online).forEach((k) => ids.add(k));
     roster = Array.from(ids).map((k) => ({
       id: k,
-      name: names[k] || "Player",
+      name: names[k] || (online[k] && online[k].tgName) || "Player",
       balance: wallets[k] === undefined ? START_BALANCE : wallets[k],
       online: !!online[k],
       card: online[k] ? online[k].cardNo : 0,
@@ -652,8 +592,6 @@ function broadcast() {
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
         winnerPrize: winner ? winner.prize : 0,
-        winnerCardNo: winner ? winner.card : 0,
-        winnerGrid: winner ? CARDS[winner.card - 1] : null,
         card: c.cardNo ? CARDS[c.cardNo - 1] : null,
         myCard: c.cardNo,
         inGame: c.cardNo > 0,
