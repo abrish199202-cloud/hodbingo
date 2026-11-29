@@ -12,6 +12,7 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 .stat b{display:block;font-size:22px;margin-top:2px;color:#4ade80}
 #lobbyView{display:block}
 #gameView{display:none}
+#blockbox{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
 .tb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 #mode2{padding:8px 12px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px;white-space:nowrap}
 #pickinfo{flex:1;text-align:center;font-size:15px;font-weight:bold;color:#facc15}
@@ -43,6 +44,8 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 </style>
 </head>
 <body>
+<div id="blockbox"><div id="blocktext">You can't join this game.</div></div>
+
 <div class="stats">
   <div class="stat">ተጫዋቾች<b id="pl">0</b></div>
   <div class="stat"><span id="l2">በመጠበቅ ላይ</span><b id="tm">--</b></div>
@@ -78,7 +81,7 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
-let ws, auto = true, marks = new Set(), lastKey = "", lastS = null;
+let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
@@ -92,6 +95,11 @@ function warn(t){
   setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+function showBlock(t){
+  stopped = true;
+  document.getElementById("blocktext").textContent = t;
+  document.getElementById("blockbox").style.display = "flex";
+}
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
   if (!n || !lastS || lastS.state !== "lobby") return;
@@ -100,8 +108,7 @@ document.getElementById("pick").addEventListener("click", function(e){
 });
 function toggleAuto(){
   auto = !auto;
-  const t = auto ? "Auto marking: ON" : "Auto marking: OFF (tap numbers)";
-  document.getElementById("mode").textContent = t;
+  document.getElementById("mode").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF (tap numbers)";
   document.getElementById("mode2").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF";
   lastKey = "";
   if (lastS) drawCard(lastS);
@@ -118,10 +125,7 @@ function drawPicker(s){
   for (let n=1;n<=200;n++){
     document.getElementById("p"+n).className = "pk" + (n===s.myCard ? " mine" : (t.has(n) ? " taken" : ""));
   }
-  let info;
-  if (s.myCard) info = "Your card: #" + s.myCard + " (tap another to change)";
-  else info = "Choose your card number";
-  document.getElementById("pickinfo").textContent = info;
+  document.getElementById("pickinfo").textContent = s.myCard ? "Your card: #" + s.myCard + " (tap another to change)" : "Choose your card number";
 }
 function drawCard(s){
   const box = document.getElementById("card");
@@ -177,7 +181,7 @@ function draw(s){
     if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
     else if (s.winner===null) msg.textContent = "No winner this round";
     else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won!";
-    else msg.textContent = s.winner+" won!";
+    else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won!";
     drawCard(s);
   }
 }
@@ -188,13 +192,19 @@ function claim(){
 }
 function connect(){
   ws = new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
+  ws.onopen = () => {
+    const id = (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) || "";
+    send({ type: "auth", initData: id });
+  };
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (d.type === "state") draw(d);
     else if (d.type === "taken") warn("That card was just taken.");
     else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
+    else if (d.type === "blocked") showBlock("You can't join this game.");
+    else if (d.type === "denied") showBlock(d.reason || "You can't join this game.");
   };
-  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onclose = () => { if (!stopped) setTimeout(connect, 2000); };
 }
 connect();
 </script>
