@@ -15,12 +15,17 @@ input{-webkit-user-select:text;user-select:text}
 .wallet div{flex:1;background:#1f2937;border-radius:10px;padding:5px;text-align:center;font-size:11px;color:#9ca3af}
 .wallet b{display:block;font-size:16px;color:#facc15}
 .demo{text-align:center;font-size:11px;color:#9ca3af;margin-bottom:8px}
+#hint{text-align:center;color:#fb923c;font-size:13px;margin-bottom:8px}
 #lobbyView{display:block}
 #gameView{display:none}
 #blockbox{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
-.dep{display:flex;gap:6px;margin-bottom:10px}
+.adm{display:none;background:#1f2937;border:1px dashed #3b82f6;border-radius:10px;padding:8px;margin-bottom:10px}
+.admt{font-size:12px;color:#93c5fd;margin-bottom:6px}
+#roster{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;max-height:90px;overflow-y:auto}
+.rc{background:#374151;border-radius:12px;padding:4px 8px;font-size:11px}
+.dep{display:flex;gap:6px}
 .dep input{flex:1;min-width:0;padding:8px;border-radius:10px;border:1px solid #374151;background:#111827;color:#fff;font-size:14px}
-.dep button{padding:8px 12px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
+.dep button{padding:8px 14px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
 .tb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 #mode2{padding:8px 12px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px;white-space:nowrap}
 #pickinfo{flex:1;text-align:center;font-size:15px;font-weight:bold;color:#facc15}
@@ -67,10 +72,16 @@ input{-webkit-user-select:text;user-select:text}
 <div class="demo" id="demo">Demo Birr only, not real money.</div>
 
 <div id="lobbyView">
-  <div class="dep">
-    <input id="amt" type="number" inputmode="numeric" placeholder="Demo amount (Birr)">
-    <button onclick="deposit()">Deposit (demo)</button>
+  <div class="adm" id="admin">
+    <div class="admt">Host panel: add demo Birr to a player (tap a name)</div>
+    <div id="roster"></div>
+    <div class="dep">
+      <input id="tid" type="text" inputmode="numeric" placeholder="Player ID">
+      <input id="amt" type="number" inputmode="numeric" placeholder="Birr">
+      <button onclick="addBirr()">Add</button>
+    </div>
   </div>
+  <div id="hint"></div>
   <div class="tb">
     <button id="mode2" onclick="toggleAuto()">Auto marking: ON</button>
     <div id="pickinfo">Connecting...</div>
@@ -99,7 +110,7 @@ input{-webkit-user-select:text;user-select:text}
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
-let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false;
+let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "";
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
@@ -107,6 +118,7 @@ let ph = "";
 for (let n=1;n<=200;n++) ph += '<div class="pk" id="p'+n+'" data-n="'+n+'">'+n+'</div>';
 document.getElementById("pick").innerHTML = ph;
 function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
+function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 function warn(t){
   document.getElementById("warn").textContent = t;
   document.getElementById("warn2").textContent = t;
@@ -118,13 +130,26 @@ function showBlock(t){
   document.getElementById("blocktext").textContent = t;
   document.getElementById("blockbox").style.display = "flex";
 }
-function deposit(){
-  const el = document.getElementById("amt");
-  const v = Math.floor(Number(el.value));
-  if (!v || v < 1) { warn("Type a demo amount first."); return; }
-  send({ type: "deposit", amount: v });
-  el.value = "";
+function addBirr(){
+  const id = document.getElementById("tid").value.trim();
+  const amt = Math.trunc(Number(document.getElementById("amt").value));
+  if (!id) { warn("Tap a player name or type the player ID."); return; }
+  if (!amt) { warn("Type an amount in Birr."); return; }
+  send({ type: "deposit", target: id, amount: amt });
+  document.getElementById("amt").value = "";
 }
+function drawRoster(r){
+  const k = JSON.stringify(r);
+  if (k === lastRoster) return;
+  lastRoster = k;
+  document.getElementById("roster").innerHTML = r.map(function(p){
+    return '<div class="rc" data-id="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(p.id)+' · '+p.balance+' Birr</div>';
+  }).join("");
+}
+document.getElementById("roster").addEventListener("click", function(e){
+  const id = e.target.getAttribute("data-id");
+  if (id) document.getElementById("tid").value = id;
+});
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
   if (!n || !lastS || lastS.state !== "lobby") return;
@@ -185,6 +210,9 @@ function draw(s){
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
   document.getElementById("pl").textContent = s.players;
+  const adm = document.getElementById("admin");
+  adm.style.display = s.isAdmin ? "block" : "none";
+  if (s.isAdmin) drawRoster(s.roster || []);
   const wl = document.getElementById("wallet");
   if (s.balance === undefined) {
     wl.style.display = "none";
@@ -195,6 +223,8 @@ function draw(s){
     document.getElementById("prz").textContent = s.prize;
     document.getElementById("demo").textContent = "Demo Birr only, not real money. Prize = entries minus " + s.housePercent + "% house share.";
   }
+  const hint = document.getElementById("hint");
+  hint.textContent = (!s.isAdmin && s.isAdmin !== undefined && s.balance !== undefined && s.balance < s.stake && lobby) ? "You have no Birr to play. Ask the host to add demo Birr to your account." : "";
   if (lobby) {
     document.getElementById("l2").textContent = "በመጠበቅ ላይ";
     document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
@@ -236,8 +266,9 @@ function connect(){
     if (d.type === "state") draw(d);
     else if (d.type === "taken") warn("That card was just taken.");
     else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
-    else if (d.type === "nofunds") warn("Not enough demo Birr. Deposit first.");
-    else if (d.type === "badamount") warn("Type an amount from 1 to 10000 Birr.");
+    else if (d.type === "nofunds") warn("Not enough demo Birr. Ask the host to add Birr.");
+    else if (d.type === "badamount") warn("Check the player ID and the amount.");
+    else if (d.type === "notadmin") warn("Only the host can add Birr.");
     else if (d.type === "blocked") showBlock("You can't join this game.");
     else if (d.type === "denied") showBlock(d.reason || "You can't join this game.");
   };
