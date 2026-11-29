@@ -337,7 +337,7 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only,  real money.)" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
   if (cmd === "/deposit") {
     return say(
@@ -349,7 +349,7 @@ async function handleUpdate(u) {
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Demo Birr is  real money and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -646,7 +646,7 @@ wss.on("connection", (ws) => {
     if (d.type === "auth") return handleAuth(ws, d.initData);
     if (!ws.authed) return;
     if (d.type === "deposit") {
-      // only the host can add (or remove)  Birr
+      // only the host can add (or remove) demo Birr
       if (!ws.tgId || !ADMINS.has(ws.tgId)) {
         sendTo(ws, { type: "notadmin" });
         return;
