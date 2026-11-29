@@ -84,7 +84,7 @@ input{-webkit-user-select:text;user-select:text}
   <div id="hint"></div>
   <div class="tb">
     <button id="mode2" onclick="toggleAuto()">Auto marking: ON</button>
-    <div id="pickinfo">Connecting...</div>
+    <div id="pickinfo">የካርቴላ ቁጥር ይምረጡ</div>
   </div>
   <div id="pick"></div>
   <div id="warn2" style="text-align:center;color:#f87171;min-height:18px;margin-top:8px;font-size:13px"></div>
@@ -143,7 +143,7 @@ function drawRoster(r){
   if (k === lastRoster) return;
   lastRoster = k;
   document.getElementById("roster").innerHTML = r.map(function(p){
-    return '<div class="rc" data-id="'+esc(p.id)+'">'+esc(p.name)+' · '+esc(p.id)+' · '+p.balance+' Birr</div>';
+    return '<div class="rc" data-id="'+esc(p.id)+'">'+esc(p.name)+(p.user ? ' @'+esc(p.user) : '')+' · '+p.balance+' Birr</div>';
   }).join("");
 }
 document.getElementById("roster").addEventListener("click", function(e){
@@ -175,7 +175,7 @@ function drawPicker(s){
   for (let n=1;n<=200;n++){
     document.getElementById("p"+n).className = "pk" + (n===s.myCard ? " mine" : (t.has(n) ? " taken" : ""));
   }
-  document.getElementById("pickinfo").textContent = s.myCard ? "Your card: #" + s.myCard + " (tap another to change)" : "Choose your card number";
+  document.getElementById("pickinfo").textContent = s.myCard ? "Your card: #" + s.myCard + " (tap another to change)" : "የካርቴላ ቁጥር ይምረጡ";
 }
 function drawCard(s){
   const box = document.getElementById("card");
