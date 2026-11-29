@@ -43,7 +43,7 @@ const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
 
-// DEMO BIRR ONLY: not real money
+// DEMO BIRR ONLY: real money
 const STAKE = 10;
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
@@ -339,23 +339,42 @@ async function handleUpdate(u) {
     }
     return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
-  if (cmd === "/deposit") {
-    return say(
-      chatId,
-      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
-      hostMarkup()
-    );
-  }
-  if (cmd === "/withdrawal" || cmd === "/withdraw") {
-    return say(
-      chatId,
-      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
-      hostMarkup()
-    );
-  }
-  return say(chatId, "Please choose a command from the Menu, or tap /play to start.");
-}
+// --- After this line in your code ---
+app.use(express.json());
 
+// --- Add these new routes here ---
+
+// Deposit endpoint — shows your Telebirr & CBE balance
+app.get("/api/balance", async (req, res) => {
+  try {
+    // Call your Telebirr API
+    const telebirrBalance = await getTelebirrBalance();
+    const cbeBalance = await getCBE_Balance();
+    
+    res.json({
+      success: true,
+      telebirr: telebirrBalance,
+      cbe: cbeBalance
+    });
+  } catch (error) {
+    res.json({ success: false, error: error.message });
+  }
+});
+
+// Withdrawal endpoint — user submits their account
+app.post("/api/withdraw", async (req, res) => {
+  const { userId, amount, accountType, accountNumber } = req.body;
+  
+  // Validate
+  if (!amount || !accountType || !accountNumber) {
+    return res.json({ success: false, error: "Missing fields" });
+  }
+  
+  // Store the withdrawal request (in Redis or memory)
+  // Then process payment via Telebirr or CBE API
+  
+  res.json({ success: true, message: "Withdrawal request received" });
+});
 if (BOT_TOKEN) {
   app.post("/tg/" + HOOK_SECRET, (req, res) => {
     if (req.get("x-telegram-bot-api-secret-token") !== HOOK_SECRET) {
