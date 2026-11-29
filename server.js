@@ -1,11 +1,20 @@
 const express = require("express");
 const http = require("http");
+const crypto = require("crypto");
 const { WebSocketServer } = require("ws");
 
 const app = express();
 app.use(express.static(__dirname));
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+
+// Settings you can change in Render (Environment), not in this code
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const idList = (v) =>
+  (v || "").split(",").map((s) => s.trim()).filter(Boolean);
+const BLOCKED = new Set(idList(process.env.BLOCKED_IDS));
+const ALLOWED = new Set(idList(process.env.ALLOWED_IDS));
+const INVITE_ONLY = process.env.ACCESS_MODE === "invite";
 
 const LOBBY_SECONDS = 30;
 const CALL_SECONDS = 4;
@@ -69,6 +78,67 @@ function countLines(card, marked) {
   return lines;
 }
 
+// Checks that the player really comes from Telegram
+function verifyInitData(initData) {
+  try {
+    const params = new URLSearchParams(initData);
+    const hash = params.get("hash");
+    if (!hash) return null;
+    params.delete("hash");
+    const check = Array.from(params.entries())
+      .map(([k, v]) => k + "=" + v)
+      .sort()
+      .join("\n");
+    const secret = crypto
+      .createHmac("sha256", "WebAppData")
+      .update(BOT_TOKEN)
+      .digest();
+    const calc = crypto.createHmac("sha256", secret).update(check).digest("hex");
+    if (calc !== hash) return null;
+    const age = Date.now() / 1000 - Number(params.get("auth_date") || 0);
+    if (age > 86400) return null;
+    return JSON.parse(params.get("user") || "null");
+  } catch (e) {
+    return null;
+  }
+}
+
+function handleAuth(ws, initData) {
+  if (!BOT_TOKEN) {
+    ws.authed = true; // control is off until BOT_TOKEN is set in Render
+    return;
+  }
+  const u = verifyInitData(initData || "");
+  if (!u || !u.id) {
+    ws.send(JSON.stringify({ type: "denied", reason: "Please open the game from Telegram." }));
+    ws.close();
+    return;
+  }
+  const id = String(u.id);
+  if (BLOCKED.has(id)) {
+    ws.send(JSON.stringify({ type: "blocked" }));
+    ws.close();
+    return;
+  }
+  if (INVITE_ONLY && !ALLOWED.has(id)) {
+    ws.send(JSON.stringify({ type: "denied", reason: "This game is invite-only." }));
+    ws.close();
+    return;
+  }
+  // one connection per person
+  wss.clients.forEach((c) => {
+    if (c !== ws && c.tgId === id) {
+      release(c);
+      c.close();
+    }
+  });
+  ws.authed = true;
+  ws.tgId = id;
+  ws.tgName = u.first_name || u.username || "Player";
+  console.log("JOIN", id, ws.tgName, u.username || "");
+  broadcast();
+}
+
 function playerCount() {
   return Object.keys(owners).length;
 }
@@ -112,7 +182,7 @@ function callNext() {
 function broadcast() {
   const taken = Object.keys(owners).map(Number);
   wss.clients.forEach((c) => {
-    if (c.readyState !== 1) return;
+    if (c.readyState !== 1 || !c.authed) return;
     c.send(
       JSON.stringify({
         type: "state",
@@ -121,7 +191,8 @@ function broadcast() {
         called,
         players: taken.length,
         taken,
-        winner,
+        winner: winner ? "Card " + winner.card : null,
+        winnerName: winner ? winner.name : "",
         card: c.cardNo ? CARDS[c.cardNo - 1] : null,
         myCard: c.cardNo,
         inGame: c.cardNo > 0,
@@ -154,6 +225,7 @@ setInterval(() => {
 
 wss.on("connection", (ws) => {
   ws.cardNo = 0;
+  ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
   ws.on("message", (m) => {
     let d;
@@ -162,6 +234,8 @@ wss.on("connection", (ws) => {
     } catch (e) {
       return;
     }
+    if (d.type === "auth") return handleAuth(ws, d.initData);
+    if (!ws.authed) return;
     if (d.type === "pick" && state === "lobby") {
       const n = Number(d.n);
       if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
@@ -181,13 +255,13 @@ wss.on("connection", (ws) => {
         src.filter((n) => called.includes(n) && mine.has(n))
       );
       if (countLines(card, marked) >= LINES_TO_WIN) {
-        finishRound("Card " + ws.cardNo);
+        finishRound({ card: ws.cardNo, name: ws.tgName || "Player" });
       } else {
         ws.send(JSON.stringify({ type: "invalid" }));
       }
     }
   });
-  broadcast();
+  if (ws.authed) broadcast();
 });
 
 const PORT = process.env.PORT || 3000;
