@@ -22,6 +22,13 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:10px}
 #last{margin-top:10px;display:flex;gap:6px;justify-content:center}
 .chip{padding:8px;border-radius:50%;font-size:12px;font-weight:bold;color:#111}
 #msg{margin-top:10px;background:#1f2937;border-radius:10px;padding:14px;text-align:center;color:#facc15}
+.card{background:#1f2937;border-radius:10px;padding:12px;margin-top:10px}
+.cg{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;max-width:320px;margin:auto}
+.ch{height:36px;border-radius:50%;text-align:center;line-height:36px;font-weight:bold;color:#111}
+.cc{height:44px;border-radius:10px;background:#374151;text-align:center;line-height:44px;font-size:18px;font-weight:bold}
+.cc.on{background:#f97316}
+#bingo{display:none;width:100%;max-width:320px;margin:12px auto 0;padding:14px;border:0;border-radius:12px;background:#22c55e;color:#fff;font-size:20px;font-weight:bold}
+#warn{text-align:center;color:#f87171;height:20px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -37,14 +44,41 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:10px}
     <div id="msg">Connecting...</div>
   </div>
 </div>
+<div class="card">
+  <div id="card"></div>
+  <button id="bingo" onclick="claim()">BINGO!</button>
+  <div id="warn"></div>
+</div>
 <script>
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
+let ws;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
 function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
+function drawCard(s){
+  const box=document.getElementById("card");
+  const btn=document.getElementById("bingo");
+  if(!s.card){
+    box.innerHTML='<div style="text-align:center;color:#9ca3af">No card yet. Wait for the next game.</div>';
+    btn.style.display="none";
+    return;
+  }
+  let h='<div class="cg">';
+  L.forEach((l,i)=>{h+='<div class="ch" style="background:'+C[i]+'">'+l+'</div>';});
+  for(let r=0;r<5;r++){
+    for(let c=0;c<5;c++){
+      const v=s.card[c][r];
+      const on=v===0||s.called.includes(v);
+      h+='<div class="cc'+(on?' on':'')+'">'+(v===0?'★':v)+'</div>';
+    }
+  }
+  h+='</div>';
+  box.innerHTML=h;
+  btn.style.display=(s.state==="playing"&&s.inGame)?"block":"none";
+}
 function draw(s){
   for(let n=1;n<=75;n++) document.getElementById("n"+n).className="n";
   s.called.forEach(n=>document.getElementById("n"+n).className="n on");
@@ -55,11 +89,28 @@ function draw(s){
   if(s.called.length){ const t=tag(s.called[s.called.length-1]); cur.textContent=t.t; cur.style.background=t.c; }
   else { cur.textContent="-"; cur.style.background="#60a5fa"; }
   document.getElementById("last").innerHTML=s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
-  document.getElementById("msg").textContent=s.state==="lobby"?"Next game starts in "+s.countdown+" seconds":"Game is running...";
+  const msg=document.getElementById("msg");
+  if(s.state==="lobby") msg.textContent="Next game starts in "+s.countdown+" seconds";
+  else if(s.state==="playing") msg.textContent=s.inGame?"Game is running...":"Wait for the next game";
+  else if(s.winner===null) msg.textContent="No winner this round";
+  else if(s.winner==="Player "+s.me) msg.textContent="🎉 You won!";
+  else msg.textContent=s.winner+" won!";
+  drawCard(s);
+}
+function claim(){
+  if(ws && ws.readyState===1) ws.send(JSON.stringify({type:"bingo"}));
 }
 function connect(){
-  const ws=new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
-  ws.onmessage=e=>draw(JSON.parse(e.data));
+  ws=new WebSocket((location.protocol==="https:"?"wss":"ws")+"://"+location.host);
+  ws.onmessage=e=>{
+    const d=JSON.parse(e.data);
+    if(d.type==="state") draw(d);
+    else if(d.type==="invalid"){
+      const w=document.getElementById("warn");
+      w.textContent="Not a valid BINGO yet!";
+      setTimeout(()=>{w.textContent="";},3000);
+    }
+  };
   ws.onclose=()=>setTimeout(connect,2000);
 }
 connect();
