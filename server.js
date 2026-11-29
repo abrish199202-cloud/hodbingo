@@ -30,6 +30,12 @@ const HOOK_SECRET = BOT_TOKEN
   ? crypto.createHash("sha256").update(BOT_TOKEN).digest("hex").slice(0, 40)
   : "";
 
+// Database (Upstash Redis). Both settings come from Render (Environment).
+const DB_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/$/, "");
+const DB_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
+const DB_ON = !!(DB_URL && DB_TOKEN);
+let dbOk = false;
+
 const LOBBY_SECONDS = 30;
 const CALL_SECONDS = 4;
 const RESULT_SECONDS = 8;
@@ -37,14 +43,14 @@ const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
 
-// DEMO BIRR ONLY: not real money, resets when the server restarts
+// DEMO BIRR ONLY: not real money
 const STAKE = 10;
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
 const MAX_DEPOSIT = 10000;
 const MAX_BALANCE = 100000;
 const wallets = {};
-const registered = {}; // telegram id -> true (resets when the server restarts)
+const registered = {}; // telegram id -> true
 
 let state = "lobby";
 let countdown = LOBBY_SECONDS;
@@ -56,6 +62,77 @@ let nextId = 1;
 let roundPrize = 0;
 let roundKeys = [];
 const owners = {}; // card number -> player
+
+// ---------- Database helpers ----------
+async function dbPipe(cmds) {
+  if (!DB_ON || !cmds.length) return null;
+  try {
+    const r = await fetch(DB_URL + "/pipeline", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + DB_TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(cmds),
+    });
+    return await r.json();
+  } catch (e) {
+    console.log("DB FAIL", e.message);
+    return null;
+  }
+}
+
+function save(cmds) {
+  if (dbOk && cmds.length) dbPipe(cmds);
+}
+
+async function loadDb() {
+  if (!DB_ON) return;
+  const res = await dbPipe([["HGETALL", "wallets"], ["HGETALL", "registered"]]);
+  if (!res || !Array.isArray(res) || !res[0] || res[0].error) {
+    console.log("DB load failed");
+    return;
+  }
+  const toObj = (arr) => {
+    const o = {};
+    for (let i = 0; i + 1 < arr.length; i += 2) o[arr[i]] = arr[i + 1];
+    return o;
+  };
+  const w = toObj(res[0].result || []);
+  const r = toObj((res[1] && res[1].result) || []);
+  Object.keys(wallets).forEach((k) => delete wallets[k]);
+  Object.keys(registered).forEach((k) => delete registered[k]);
+  Object.keys(w).forEach((k) => {
+    wallets[k] = Number(w[k]) || 0;
+  });
+  Object.keys(r).forEach((k) => {
+    registered[k] = true;
+  });
+  dbOk = true;
+  console.log(
+    "DB loaded:",
+    Object.keys(wallets).length,
+    "wallets,",
+    Object.keys(registered).length,
+    "registered"
+  );
+}
+
+// Changes a balance, saves it and writes a history line
+function addBalance(key, delta, why, batch) {
+  const cur = wallets[key] === undefined ? START_BALANCE : wallets[key];
+  const next = Math.max(0, Math.min(MAX_BALANCE, cur + delta));
+  wallets[key] = next;
+  if (String(key).startsWith("anon")) return next;
+  const entry = JSON.stringify({ t: Date.now(), d: next - cur, b: next, w: why });
+  const cmds = [
+    ["HSET", "wallets", String(key), String(next)],
+    ["LPUSH", "hist:" + key, entry],
+  ];
+  if (batch) cmds.forEach((c) => batch.push(c));
+  else save(cmds);
+  return next;
+}
 
 function rng(seed) {
   return function () {
@@ -174,10 +251,19 @@ async function handleUpdate(u) {
     if (m.contact.user_id && String(m.contact.user_id) === id) {
       const first = !registered[id];
       registered[id] = true;
+      if (first) {
+        save([
+          [
+            "HSET",
+            "registered",
+            id,
+            JSON.stringify({ n: name, p: m.contact.phone_number, t: Date.now() }),
+          ],
+        ]);
+      }
       let bonus = "";
       if (first && WELCOME_BIRR > 0) {
-        const cur = wallets[id] === undefined ? START_BALANCE : wallets[id];
-        wallets[id] = Math.min(MAX_BALANCE, cur + WELCOME_BIRR);
+        addBalance(id, WELCOME_BIRR, "bonus");
         bonus = " You've been credited with " + WELCOME_BIRR + " demo Birr.";
       }
       await say(
@@ -204,7 +290,36 @@ async function handleUpdate(u) {
   }
   if (cmd === "/balance") {
     const b = wallets[id] === undefined ? START_BALANCE : wallets[id];
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)");
+    let extra = "";
+    if (dbOk) {
+      const res = await dbPipe([["LRANGE", "hist:" + id, "0", "4"]]);
+      const rows = (res && res[0] && res[0].result) || [];
+      if (rows.length) {
+        const names = {
+          entry: "Game entry",
+          win: "Won",
+          refund: "Refund",
+          host: "Added by host",
+          bonus: "Welcome bonus",
+        };
+        const lines = rows
+          .map((s) => {
+            try {
+              const e = JSON.parse(s);
+              const when = new Date(e.t + 3 * 3600 * 1000)
+                .toISOString()
+                .slice(5, 16)
+                .replace("T", " ");
+              return when + "  " + (e.d > 0 ? "+" : "") + e.d + " Birr  " + (names[e.w] || e.w);
+            } catch (err) {
+              return "";
+            }
+          })
+          .filter(Boolean);
+        if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
+      }
+    }
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
   if (cmd === "/deposit") {
     const markup = HOST_USERNAME
@@ -342,9 +457,9 @@ function startRound() {
     return;
   }
   roundKeys = payers.map(walletKey);
-  roundKeys.forEach((k) => {
-    wallets[k] -= STAKE;
-  });
+  const batch = [];
+  roundKeys.forEach((k) => addBalance(k, -STAKE, "entry", batch));
+  save(batch);
   const potTotal = payers.length * STAKE;
   roundPrize = potTotal - Math.floor((potTotal * HOUSE_PERCENT) / 100);
   state = "playing";
@@ -355,16 +470,31 @@ function startRound() {
 }
 
 function refundRound() {
-  roundKeys.forEach((k) => {
-    wallets[k] = Math.min(MAX_BALANCE, (wallets[k] || 0) + STAKE);
-  });
+  const batch = [];
+  roundKeys.forEach((k) => addBalance(k, STAKE, "refund", batch));
+  save(batch);
   roundKeys = [];
 }
 
 function finishRound(w) {
+  const n = roundKeys.length;
   state = "result";
   winner = w;
   countdown = RESULT_SECONDS;
+  save([
+    [
+      "LPUSH",
+      "rounds",
+      JSON.stringify({
+        t: Date.now(),
+        n: n,
+        prize: w ? w.prize : 0,
+        card: w ? w.card : 0,
+        who: w ? w.name : "",
+        id: w ? w.id : "",
+      }),
+    ],
+  ]);
   if (!w) refundRound();
 }
 
@@ -482,8 +612,7 @@ wss.on("connection", (ws) => {
         sendTo(ws, { type: "badamount" });
         return;
       }
-      const cur = wallets[target] === undefined ? START_BALANCE : wallets[target];
-      wallets[target] = Math.max(0, Math.min(MAX_BALANCE, cur + amt));
+      addBalance(target, amt, "host");
       console.log("HOST ADD", ws.tgId, "->", target, amt);
       broadcast();
     } else if (d.type === "pick" && state === "lobby") {
@@ -509,15 +638,12 @@ wss.on("connection", (ws) => {
         src.filter((n) => called.includes(n) && mine.has(n))
       );
       if (countLines(card, marked) >= LINES_TO_WIN) {
-        balanceOf(ws);
-        wallets[walletKey(ws)] = Math.min(
-          MAX_BALANCE,
-          wallets[walletKey(ws)] + roundPrize
-        );
+        addBalance(walletKey(ws), roundPrize, "win");
         finishRound({
           card: ws.cardNo,
           name: ws.tgName || "Player",
           prize: roundPrize,
+          id: ws.tgId || "",
         });
       } else {
         sendTo(ws, { type: "invalid" });
@@ -528,7 +654,21 @@ wss.on("connection", (ws) => {
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
-  console.log("HodBingo running on " + PORT);
-  setupBot();
-});
+
+async function start() {
+  for (let i = 0; i < 5 && DB_ON && !dbOk; i++) {
+    await loadDb();
+    if (!dbOk) await new Promise((r) => setTimeout(r, 3000));
+  }
+  if (!DB_ON) console.log("No database set: data is lost when the server restarts.");
+  server.listen(PORT, () => {
+    console.log("HodBingo running on " + PORT);
+    setupBot();
+  });
+  if (DB_ON && !dbOk) {
+    setInterval(() => {
+      if (!dbOk) loadDb();
+    }, 60000);
+  }
+}
+start();
