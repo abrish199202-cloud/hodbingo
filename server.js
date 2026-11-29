@@ -14,6 +14,7 @@ const idList = (v) =>
   (v || "").split(",").map((s) => s.trim()).filter(Boolean);
 const BLOCKED = new Set(idList(process.env.BLOCKED_IDS));
 const ALLOWED = new Set(idList(process.env.ALLOWED_IDS));
+const ADMINS = new Set(idList(process.env.ADMIN_IDS));
 const INVITE_ONLY = process.env.ACCESS_MODE === "invite";
 
 const LOBBY_SECONDS = 30;
@@ -23,12 +24,23 @@ const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
 
+// DEMO BIRR ONLY: not real money, resets when the server restarts
+const STAKE = 10;
+const HOUSE_PERCENT = 20;
+const START_BALANCE = 0;
+const MAX_DEPOSIT = 10000;
+const MAX_BALANCE = 100000;
+const wallets = {};
+
 let state = "lobby";
 let countdown = LOBBY_SECONDS;
 let pool = [];
 let called = [];
 let tick = 0;
 let winner = null;
+let nextId = 1;
+let roundPrize = 0;
+let roundKeys = [];
 const owners = {}; // card number -> player
 
 function rng(seed) {
@@ -78,6 +90,20 @@ function countLines(card, marked) {
   return lines;
 }
 
+function walletKey(ws) {
+  return ws.tgId || "anon" + ws.wid;
+}
+
+function balanceOf(ws) {
+  const k = walletKey(ws);
+  if (wallets[k] === undefined) wallets[k] = START_BALANCE;
+  return wallets[k];
+}
+
+function sendTo(ws, obj) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(obj));
+}
+
 // Checks that the player really comes from Telegram
 function verifyInitData(initData) {
   try {
@@ -110,18 +136,18 @@ function handleAuth(ws, initData) {
   }
   const u = verifyInitData(initData || "");
   if (!u || !u.id) {
-    ws.send(JSON.stringify({ type: "denied", reason: "Please open the game from Telegram." }));
+    sendTo(ws, { type: "denied", reason: "Please open the game from Telegram." });
     ws.close();
     return;
   }
   const id = String(u.id);
   if (BLOCKED.has(id)) {
-    ws.send(JSON.stringify({ type: "blocked" }));
+    sendTo(ws, { type: "blocked" });
     ws.close();
     return;
   }
-  if (INVITE_ONLY && !ALLOWED.has(id)) {
-    ws.send(JSON.stringify({ type: "denied", reason: "This game is invite-only." }));
+  if (INVITE_ONLY && !ALLOWED.has(id) && !ADMINS.has(id)) {
+    sendTo(ws, { type: "denied", reason: "This game is invite-only." });
     ws.close();
     return;
   }
@@ -149,6 +175,26 @@ function release(ws) {
 }
 
 function startRound() {
+  // players who cannot pay lose their card
+  const payers = [];
+  Object.values(owners).forEach((p) => {
+    if (balanceOf(p) >= STAKE) {
+      payers.push(p);
+    } else {
+      sendTo(p, { type: "nofunds" });
+      release(p);
+    }
+  });
+  if (payers.length < MIN_PLAYERS) {
+    countdown = LOBBY_SECONDS;
+    return;
+  }
+  roundKeys = payers.map(walletKey);
+  roundKeys.forEach((k) => {
+    wallets[k] -= STAKE;
+  });
+  const potTotal = payers.length * STAKE;
+  roundPrize = potTotal - Math.floor((potTotal * HOUSE_PERCENT) / 100);
   state = "playing";
   called = [];
   tick = 0;
@@ -156,10 +202,18 @@ function startRound() {
   pool = Array.from({ length: 75 }, (_, i) => i + 1);
 }
 
+function refundRound() {
+  roundKeys.forEach((k) => {
+    wallets[k] = Math.min(MAX_BALANCE, (wallets[k] || 0) + STAKE);
+  });
+  roundKeys = [];
+}
+
 function finishRound(w) {
   state = "result";
   winner = w;
   countdown = RESULT_SECONDS;
+  if (!w) refundRound();
 }
 
 function backToLobby() {
@@ -167,6 +221,8 @@ function backToLobby() {
   countdown = LOBBY_SECONDS;
   called = [];
   winner = null;
+  roundPrize = 0;
+  roundKeys = [];
   Object.keys(owners).forEach((k) => delete owners[k]);
   wss.clients.forEach((c) => {
     c.cardNo = 0;
@@ -181,8 +237,20 @@ function callNext() {
 
 function broadcast() {
   const taken = Object.keys(owners).map(Number);
+  const potNow = taken.length * STAKE;
+  const prizeNow =
+    state === "lobby"
+      ? potNow - Math.floor((potNow * HOUSE_PERCENT) / 100)
+      : roundPrize;
+  const roster = [];
+  wss.clients.forEach((c) => {
+    if (c.authed && c.tgId) {
+      roster.push({ id: c.tgId, name: c.tgName || "Player", balance: balanceOf(c) });
+    }
+  });
   wss.clients.forEach((c) => {
     if (c.readyState !== 1 || !c.authed) return;
+    const isAdmin = !!c.tgId && ADMINS.has(c.tgId);
     c.send(
       JSON.stringify({
         type: "state",
@@ -193,9 +261,16 @@ function broadcast() {
         taken,
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
+        winnerPrize: winner ? winner.prize : 0,
         card: c.cardNo ? CARDS[c.cardNo - 1] : null,
         myCard: c.cardNo,
         inGame: c.cardNo > 0,
+        balance: balanceOf(c),
+        stake: STAKE,
+        prize: prizeNow,
+        housePercent: HOUSE_PERCENT,
+        isAdmin: isAdmin,
+        roster: isAdmin ? roster : undefined,
       })
     );
   });
@@ -211,6 +286,7 @@ setInterval(() => {
     }
   } else if (state === "playing") {
     if (playerCount() === 0) {
+      refundRound();
       backToLobby();
     } else {
       tick++;
@@ -224,6 +300,7 @@ setInterval(() => {
 }, 1000);
 
 wss.on("connection", (ws) => {
+  ws.wid = nextId++;
   ws.cardNo = 0;
   ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
@@ -236,11 +313,36 @@ wss.on("connection", (ws) => {
     }
     if (d.type === "auth") return handleAuth(ws, d.initData);
     if (!ws.authed) return;
-    if (d.type === "pick" && state === "lobby") {
+    if (d.type === "deposit") {
+      // only the host can add (or remove) demo Birr
+      if (!ws.tgId || !ADMINS.has(ws.tgId)) {
+        sendTo(ws, { type: "notadmin" });
+        return;
+      }
+      const amt = Math.trunc(Number(d.amount));
+      const target = String(d.target || "").trim();
+      if (
+        !/^\d{1,20}$/.test(target) ||
+        !Number.isFinite(amt) ||
+        amt === 0 ||
+        Math.abs(amt) > MAX_DEPOSIT
+      ) {
+        sendTo(ws, { type: "badamount" });
+        return;
+      }
+      const cur = wallets[target] === undefined ? START_BALANCE : wallets[target];
+      wallets[target] = Math.max(0, Math.min(MAX_BALANCE, cur + amt));
+      console.log("HOST ADD", ws.tgId, "->", target, amt);
+      broadcast();
+    } else if (d.type === "pick" && state === "lobby") {
       const n = Number(d.n);
       if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
       if (owners[n] && owners[n] !== ws) {
-        ws.send(JSON.stringify({ type: "taken" }));
+        sendTo(ws, { type: "taken" });
+        return;
+      }
+      if (balanceOf(ws) < STAKE) {
+        sendTo(ws, { type: "nofunds" });
         return;
       }
       release(ws);
@@ -255,9 +357,18 @@ wss.on("connection", (ws) => {
         src.filter((n) => called.includes(n) && mine.has(n))
       );
       if (countLines(card, marked) >= LINES_TO_WIN) {
-        finishRound({ card: ws.cardNo, name: ws.tgName || "Player" });
+        balanceOf(ws);
+        wallets[walletKey(ws)] = Math.min(
+          MAX_BALANCE,
+          wallets[walletKey(ws)] + roundPrize
+        );
+        finishRound({
+          card: ws.cardNo,
+          name: ws.tgName || "Player",
+          prize: roundPrize,
+        });
       } else {
-        ws.send(JSON.stringify({ type: "invalid" }));
+        sendTo(ws, { type: "invalid" });
       }
     }
   });
