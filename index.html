@@ -7,12 +7,20 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8px 80px;-webkit-user-select:none;user-select:none}
+input{-webkit-user-select:text;user-select:text}
 .stats{display:flex;gap:8px;margin-bottom:8px}
 .stat{flex:1;background:#1f2937;border-radius:10px;padding:6px;text-align:center;font-size:12px;color:#9ca3af}
 .stat b{display:block;font-size:22px;margin-top:2px;color:#4ade80}
+.wallet{display:flex;gap:6px;margin-bottom:6px}
+.wallet div{flex:1;background:#1f2937;border-radius:10px;padding:5px;text-align:center;font-size:11px;color:#9ca3af}
+.wallet b{display:block;font-size:16px;color:#facc15}
+.demo{text-align:center;font-size:11px;color:#9ca3af;margin-bottom:8px}
 #lobbyView{display:block}
 #gameView{display:none}
 #blockbox{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
+.dep{display:flex;gap:6px;margin-bottom:10px}
+.dep input{flex:1;min-width:0;padding:8px;border-radius:10px;border:1px solid #374151;background:#111827;color:#fff;font-size:14px}
+.dep button{padding:8px 12px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
 .tb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 #mode2{padding:8px 12px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px;white-space:nowrap}
 #pickinfo{flex:1;text-align:center;font-size:15px;font-weight:bold;color:#facc15}
@@ -51,8 +59,18 @@ body{margin:0;background:#111827;color:#fff;font-family:sans-serif;padding:8px 8
   <div class="stat"><span id="l2">በመጠበቅ ላይ</span><b id="tm">--</b></div>
   <div class="stat"><span id="l3">Free cards</span><b id="cl">200</b></div>
 </div>
+<div class="wallet" id="wallet">
+  <div>Demo balance (Birr)<b id="bal">0</b></div>
+  <div>Entry (Birr)<b id="stk">10</b></div>
+  <div>Prize (Birr)<b id="prz">0</b></div>
+</div>
+<div class="demo" id="demo">Demo Birr only, not real money.</div>
 
 <div id="lobbyView">
+  <div class="dep">
+    <input id="amt" type="number" inputmode="numeric" placeholder="Demo amount (Birr)">
+    <button onclick="deposit()">Deposit (demo)</button>
+  </div>
   <div class="tb">
     <button id="mode2" onclick="toggleAuto()">Auto marking: ON</button>
     <div id="pickinfo">Connecting...</div>
@@ -92,13 +110,20 @@ function tag(n){ const i=Math.floor((n-1)/15); return {t:L[i]+n,c:C[i]}; }
 function warn(t){
   document.getElementById("warn").textContent = t;
   document.getElementById("warn2").textContent = t;
-  setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
+  setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3500);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function showBlock(t){
   stopped = true;
   document.getElementById("blocktext").textContent = t;
   document.getElementById("blockbox").style.display = "flex";
+}
+function deposit(){
+  const el = document.getElementById("amt");
+  const v = Math.floor(Number(el.value));
+  if (!v || v < 1) { warn("Type a demo amount first."); return; }
+  send({ type: "deposit", amount: v });
+  el.value = "";
 }
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
@@ -160,6 +185,16 @@ function draw(s){
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
   document.getElementById("pl").textContent = s.players;
+  const wl = document.getElementById("wallet");
+  if (s.balance === undefined) {
+    wl.style.display = "none";
+  } else {
+    wl.style.display = "flex";
+    document.getElementById("bal").textContent = s.balance;
+    document.getElementById("stk").textContent = s.stake;
+    document.getElementById("prz").textContent = s.prize;
+    document.getElementById("demo").textContent = "Demo Birr only, not real money. Prize = entries minus " + s.housePercent + "% house share.";
+  }
   if (lobby) {
     document.getElementById("l2").textContent = "በመጠበቅ ላይ";
     document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
@@ -179,9 +214,9 @@ function draw(s){
     document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
     const msg = document.getElementById("msg");
     if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
-    else if (s.winner===null) msg.textContent = "No winner this round";
-    else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won!";
-    else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won!";
+    else if (s.winner===null) msg.textContent = "No winner. Entries refunded.";
+    else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won " + s.winnerPrize + " Birr!";
+    else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won " + s.winnerPrize + " Birr." + (s.inGame ? " You lost " + s.stake + " Birr." : "");
     drawCard(s);
   }
 }
@@ -201,6 +236,8 @@ function connect(){
     if (d.type === "state") draw(d);
     else if (d.type === "taken") warn("That card was just taken.");
     else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
+    else if (d.type === "nofunds") warn("Not enough demo Birr. Deposit first.");
+    else if (d.type === "badamount") warn("Type an amount from 1 to 10000 Birr.");
     else if (d.type === "blocked") showBlock("You can't join this game.");
     else if (d.type === "denied") showBlock(d.reason || "You can't join this game.");
   };
