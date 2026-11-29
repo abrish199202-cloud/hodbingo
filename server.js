@@ -341,12 +341,55 @@ async function handleUpdate(u) {
     return say(chatId, "ð° Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
   if (cmd === "/deposit") {
-    return say(
-      chatId,
-      "ðµ Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
-      hostMarkup()
-    );
-  }
+    return say var finalAmount = User.getProperty(“temp_amount”);
+var finalWallet = User.getProperty(“temp_wallet”);
+var userBalance = Libs.ResourcesLib.userRes(“balance”);
+
+if (userBalance.value() < finalAmount) {
+    Bot.sendMessage(“Transaction failed. Balance mismatch.”);
+    return;
+}
+
+// Deduct balance
+userBalance.remove(finalAmount);
+
+var username = user.username ? “@“ + user.username : “No Username”;
+var userId = user.telegramid;
+
+// Admin log message
+var adminReportText = “📥 *New Withdrawal Request!*\n\n” +
+                     “• *User:* “ + username + “\n” +
+                     “• *ID:* `” + userId + “`\n” +
+                     “• *Method/Wallet:* `” + finalWallet + “`\n” +
+                     “• *Requested Amount:* “ + finalAmount + “ ETB”;
+
+// Public channel message
+var channelLogText = “💸 *New Withdrawal Broadcast*\n\n” +
+                     “• *User:* “ + username + “\n” +
+                     “• *Amount:* “ + finalAmount + “ ETB” +
+                     “• *Status:* Pending Admin Approval”;
+
+// Send notifications using your exact admin ID:1300296661
+Bot.sendMessageToChatWithId(“2022805638”, adminReportText);
+Bot.sendMessageToChatWithId(“@auratech_et”, channelLogText);
+
+// Inline keyboard to safely return to the dashboard from this confirmation screen
+var finishKeyboard = [
+    [{ text: “⬅️ Return to Main Menu”, callback_data: “cmd_main_menu” }]
+];
+
+// Clean UI response updating via editMessageText
+Api.editMessageText({
+    chat_id: chat.chatid,
+    message_id: request.message.message_id,
+    text: “✅ *Your withdrawal request has been submitted successfully!*\n\nIt has been forwarded to administration. Your balance was updated.”,
+    parse_mode: “Markdown”,
+    reply_markup: { inline_keyboard: finishKeyboard }
+});
+
+// Clear temporary session variables
+User.setProperty(“temp_amount”, null);
+User.setProperty(“temp_wallet”, null);}
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
