@@ -63,7 +63,7 @@ input{-webkit-user-select:text;user-select:text}
 #bingo{display:none;width:100%;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:16px;font-weight:bold}
 #bingo.locked{background:#4b5563}
 #warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
-/* end-of-game popup: winning line green, everything else white */
+/* end-of-game popup: winning cells green, everything else white */
 #endModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;align-items:center;justify-content:center;padding:16px}
 .endBox{background:#fff;color:#222;border-radius:16px;width:100%;max-width:340px;padding:18px 14px;text-align:center}
 .endBox h2{margin:0 0 8px;font-size:22px;color:#333}
@@ -233,7 +233,7 @@ document.getElementById("card").addEventListener("click", function(e){
   drawCard(lastS);
   sendMarks();
 });
-// counts complete lines (rows, columns, diagonals); center star counts as marked
+// win patterns: 2 complete lines (rows, columns, diagonals), OR the 4 corners plus at least 1 line
 function linesOf(card, set){
   const ok = (c,r) => card[c][r] === 0 || set.has(card[c][r]);
   let n = 0;
@@ -247,18 +247,33 @@ function linesOf(card, set){
   if(d1) n++; if(d2) n++;
   return n;
 }
-// returns the set of "c,r" cells that belong to a complete line (used for the end screen)
+function cornersOk(card, set){
+  const ok = (c,r) => card[c][r] === 0 || set.has(card[c][r]);
+  return ok(0,0) && ok(0,4) && ok(4,0) && ok(4,4);
+}
+function winsCard(card, set){
+  const n = linesOf(card, set);
+  return n >= 2 || (cornersOk(card, set) && n >= 1);
+}
+// returns the set of "c,r" cells that belong to the completed pattern (used for the end screen)
 function winningCells(cells, called){
   const set = new Set(called);
   const ok = (c,r) => cells[c][r] === 0 || set.has(cells[c][r]);
   const hit = new Set();
-  const mark = (list) => { if (list.every(p => ok(p[0], p[1]))) list.forEach(p => hit.add(p[0]+","+p[1])); };
+  const lineHits = [];
+  const check = (list) => { if (list.every(p => ok(p[0], p[1]))) lineHits.push(list); };
   for (let i=0;i<5;i++){
-    mark([0,1,2,3,4].map(j => [j, i]));
-    mark([0,1,2,3,4].map(j => [i, j]));
+    check([0,1,2,3,4].map(j => [j, i]));
+    check([0,1,2,3,4].map(j => [i, j]));
   }
-  mark([0,1,2,3,4].map(i => [i, i]));
-  mark([0,1,2,3,4].map(i => [i, 4-i]));
+  check([0,1,2,3,4].map(i => [i, i]));
+  check([0,1,2,3,4].map(i => [i, 4-i]));
+  lineHits.forEach(list => list.forEach(p => hit.add(p[0]+","+p[1])));
+  // the 4 corners are highlighted only when they complete the win together with a line
+  const corners = [[0,0],[0,4],[4,0],[4,4]];
+  if (corners.every(p => ok(p[0], p[1])) && lineHits.length >= 1) {
+    corners.forEach(p => hit.add(p[0]+","+p[1]));
+  }
   return hit;
 }
 function drawPicker(s){
@@ -365,16 +380,16 @@ function draw(s){
     else { cur.textContent = "-"; cur.style.background = "#60a5fa"; }
     document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
     const msg = document.getElementById("msg");
-    if (s.state==="playing") msg.textContent = s.inGame ? (auto ? "Game is running... 2 lines to win" : "Manual: press BINGO! as soon as you have 2 lines. The chance ends at the next number.") : "Round in progress. Pick a card next round";
+    if (s.state==="playing") msg.textContent = s.inGame ? (auto ? "Game is running... 2 lines, or 4 corners plus a line" : "Manual: press BINGO! when you have 2 lines, or 4 corners plus a line. The chance ends at the next number.") : "Round in progress. Pick a card next round";
     else if (s.winner===null) msg.textContent = "No winner. Entries refunded.";
     else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won " + s.winnerPrize + " Birr!";
     else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won " + s.winnerPrize + " Birr." + (s.inGame ? " You lost " + s.stake + " Birr." : "");
     drawCard(s);
     // send the manual marks once at the start of each round
     if (s.state === "playing" && !synced) { synced = true; sendMarks(); }
-    // auto mode only: as soon as this card has 2 lines, BINGO is claimed for the player
+    // auto mode only: as soon as the card wins, BINGO is claimed for the player
     if (auto && s.state === "playing" && s.inGame && s.card && !claimed) {
-      if (linesOf(s.card, new Set(s.called)) >= 2) { claimed = true; claim(); }
+      if (winsCard(s.card, new Set(s.called))) { claimed = true; claim(); }
     }
   }
   showEnd(s);
@@ -397,7 +412,7 @@ function connect(){
     else if (d.type === "history") showHistory(d);
     else if (d.type === "taken") warn("That card was just taken.");
     else if (d.type === "missed") warn("You missed your BINGO chance this round.");
-    else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
+    else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines, or 4 corners plus a line.");
     else if (d.type === "nofunds") warn("Not enough demo Birr. Ask the host to add Birr.");
     else if (d.type === "badamount") warn("Check the player ID and the amount.");
     else if (d.type === "notadmin") warn("Only the host can do that.");
