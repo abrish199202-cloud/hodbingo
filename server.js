@@ -273,6 +273,15 @@ function playerCount() {
   return lobbyPlayers().length;
 }
 
+// Is the host online right now (connected to the game)?
+function hostOnline() {
+  let on = false;
+  wss.clients.forEach((c) => {
+    if (c.authed && c.tgId && ADMINS.has(c.tgId)) on = true;
+  });
+  return on;
+}
+
 // ---------- Telegram bot chat (registration and menu commands) ----------
 async function tg(method, body) {
   try {
@@ -302,6 +311,8 @@ const playMarkup = () => ({
   inline_keyboard: [[{ text: "🎮 Start Game", web_app: { url: PUBLIC_URL } }]],
 });
 
+// Contact host button. When pressed, the host gets a message from the bot.
+// The player's request text is sent to the host as a ready-made message.
 const hostMarkup = () =>
   HOST_USERNAME
     ? { inline_keyboard: [[{ text: "Contact host", url: "https://t.me/" + HOST_USERNAME }]] }
@@ -319,6 +330,24 @@ function askRegister(chatId, name) {
     "Hello, " + name + "! 👋\nPlease share your phone number to register your account:",
     contactMarkup
   );
+}
+
+// Sends the host a message with the player's name and ID, so the host knows who wants what
+async function notifyHost(m, kind) {
+  if (!BOT_TOKEN) return;
+  const hostIds = Array.from(ADMINS);
+  if (!hostIds.length) return;
+  const u = m.from;
+  const who = (u.first_name || "Player") + (u.last_name ? " " + u.last_name : "");
+  const uname = u.username ? " (@" + u.username + ")" : "";
+  const text =
+    "🔔 " + kind + " request\n" +
+    "Name: " + who + uname + "\n" +
+    "Telegram ID: " + u.id + "\n" +
+    "Please reply to this player to " + kind.toLowerCase() + " demo Birr.";
+  for (const hid of hostIds) {
+    await say(hid, text);
+  }
 }
 
 const LABELS = {
@@ -408,16 +437,18 @@ async function handleUpdate(u) {
     return say(chatId, "💰 Your demo balance: " + b + " Birr" + extra);
   }
   if (cmd === "/deposit") {
+    await notifyHost(m, "Deposit");
     return say(
       chatId,
-      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.\nIf the host is online, you will get demo Birr soon. Otherwise, please wait.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
+    await notifyHost(m, "Withdraw");
     return say(
       chatId,
-      "🏧 your money is ready  and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Your withdraw request was sent to the host.\nDemo Birr is  real money, so the host will reply to you.",
       hostMarkup()
     );
   }
@@ -521,6 +552,11 @@ function handleAuth(ws, initData) {
 }
 
 function startRound() {
+  // the round starts only while the host is online
+  if (!hostOnline()) {
+    countdown = LOBBY_SECONDS;
+    return;
+  }
   // players who cannot pay for all their cards lose their cards
   const payers = [];
   lobbyPlayers().forEach((p) => {
@@ -660,6 +696,7 @@ function broadcast() {
     roster = roster.slice(0, 300);
   }
 
+  const host = hostOnline();
   wss.clients.forEach((c) => {
     if (c.readyState !== 1 || !c.authed) return;
     const isAdmin = !!c.tgId && ADMINS.has(c.tgId);
@@ -672,6 +709,7 @@ function broadcast() {
         called,
         players: playerCount(),
         taken,
+        hostOnline: host,
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
         winnerPrize: winner ? winner.prize : 0,
@@ -697,7 +735,7 @@ function broadcast() {
 
 setInterval(() => {
   if (state === "lobby") {
-    if (playerCount() >= MIN_PLAYERS) {
+    if (playerCount() >= MIN_PLAYERS && hostOnline()) {
       countdown--;
       if (countdown <= 0) startRound();
     } else {
