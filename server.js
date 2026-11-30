@@ -748,3 +748,4 @@ async function start() {
   }
 }
 start();
+winnerCells: winner && winner.card ? CARDS[winner.card - 1] : null,
