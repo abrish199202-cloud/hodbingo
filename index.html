@@ -18,11 +18,14 @@ input{-webkit-user-select:text;user-select:text}
 #hint{text-align:center;color:#fb923c;font-size:13px;margin-bottom:8px}
 #lobbyView{display:block}
 #gameView{display:none}
-#blockbox{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
+#blockbox{display:none;position:fixed;inset:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
 .adm{display:none;background:#1f2937;border:1px dashed #3b82f6;border-radius:10px;padding:8px;margin-bottom:10px}
 .admt{font-size:12px;color:#93c5fd;margin-bottom:6px}
-#roster{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;max-height:90px;overflow-y:auto}
-.rc{background:#374151;border-radius:12px;padding:4px 8px;font-size:11px}
+#houseline{font-size:12px;color:#facc15;margin-bottom:6px}
+#roster{max-height:150px;overflow-y:auto;margin-bottom:6px}
+.rr{display:flex;justify-content:space-between;gap:6px;font-size:12px;padding:4px 2px;border-bottom:1px solid #374151}
+.rr .on{color:#4ade80}
+.rr .off{color:#6b7280}
 .dep{display:flex;gap:6px}
 .dep input{flex:1;min-width:0;padding:8px;border-radius:10px;border:1px solid #374151;background:#111827;color:#fff;font-size:14px}
 .dep button{padding:8px 14px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
@@ -54,10 +57,32 @@ input{-webkit-user-select:text;user-select:text}
 .cc.hint{box-shadow:inset 0 0 0 3px #facc15}
 #bingo{display:none;width:100%;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:16px;font-weight:bold}
 #warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
+/* end-of-game popup, like Red Bingos */
+#endModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;align-items:center;justify-content:center;padding:16px}
+.endBox{background:#fff;color:#222;border-radius:16px;width:100%;max-width:340px;padding:18px 14px;text-align:center}
+.endBox h2{margin:0 0 8px;font-size:22px;color:#333}
+.endBox p{margin:6px 0;color:#555;font-size:14px}
+.endBox .winline{margin:14px 0;font-size:17px;color:#111}
+.eg{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin:10px auto;max-width:260px}
+.eg div{height:38px;line-height:38px;border-radius:4px;background:#1f2937;color:#fff;font-size:14px}
+.eg .eh{height:30px;line-height:30px;font-weight:bold;color:#fff}
+.eg .ew{background:#6ee79b;color:#fff;font-weight:bold}
+.eg .ef{background:#4ade80}
+.endBox .redir{margin-top:10px;color:#333;font-size:13px}
 </style>
 </head>
 <body>
 <div id="blockbox"><div id="blocktext">You can't join this game.</div></div>
+
+<div id="endModal">
+  <div class="endBox">
+    <h2 id="endTitle">Game Completed</h2>
+    <p id="endSub">New game will start soon, you will be redirected to the lobby.</p>
+    <div class="winline" id="endWin"></div>
+    <div class="eg" id="endGrid"></div>
+    <div class="redir" id="endRedir"></div>
+  </div>
+</div>
 
 <div class="stats">
   <div class="stat">ተጫዋቾች<b id="pl">0</b></div>
@@ -73,7 +98,8 @@ input{-webkit-user-select:text;user-select:text}
 
 <div id="lobbyView">
   <div class="adm" id="admin">
-    <div class="admt">Host panel: add demo Birr to a player (tap a name)</div>
+    <div class="admt">Host panel: all players and balances (tap an ID to fill the box)</div>
+    <div id="houseline"></div>
     <div id="roster"></div>
     <div class="dep">
       <input id="tid" type="text" inputmode="numeric" placeholder="Player ID">
@@ -110,7 +136,7 @@ input{-webkit-user-select:text;user-select:text}
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
-let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "";
+let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "", claimed = false;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
@@ -122,7 +148,7 @@ function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return {"&":"
 function warn(t){
   document.getElementById("warn").textContent = t;
   document.getElementById("warn2").textContent = t;
-  setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3500);
+  setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 function showBlock(t){
@@ -133,26 +159,31 @@ function showBlock(t){
 function addBirr(){
   const id = document.getElementById("tid").value.trim();
   const amt = Math.trunc(Number(document.getElementById("amt").value));
-  if (!id) { warn("Tap a player name or type the player ID."); return; }
+  if (!id) { warn("Tap a player or type the player ID."); return; }
   if (!amt) { warn("Type an amount in Birr."); return; }
   send({ type: "deposit", target: id, amount: amt });
   document.getElementById("amt").value = "";
 }
-function drawRoster(r){
-  const k = JSON.stringify(r);
+function drawRoster(s){
+  const r = s.roster || [];
+  const k = JSON.stringify(r) + s.houseTotal + s.onlineCount;
   if (k === lastRoster) return;
   lastRoster = k;
+  document.getElementById("houseline").textContent = "Online: " + s.onlineCount + "   House total: " + s.houseTotal + " Birr";
   document.getElementById("roster").innerHTML = r.map(function(p){
-    return '<div class="rc" data-id="'+esc(p.id)+'">'+esc(p.name)+(p.user ? ' @'+esc(p.user) : '')+' · '+p.balance+' Birr</div>';
-  }).join("");
+    const cls = p.online ? "on" : "off";
+    const card = p.card ? " · card " + p.card : "";
+    return '<div class="rr" data-id="'+esc(p.id)+'"><span class="'+cls+'">'+esc(p.name)+' · '+esc(p.id)+card+'</span><b>'+p.balance+' Birr</b></div>';
+  }).join("") || "<div style='font-size:12px;color:#9ca3af'>No players yet.</div>";
 }
 document.getElementById("roster").addEventListener("click", function(e){
-  const id = e.target.getAttribute("data-id");
-  if (id) document.getElementById("tid").value = id;
+  const row = e.target.closest(".rr");
+  if (row) document.getElementById("tid").value = row.getAttribute("data-id");
 });
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
-  if (!n || !lastS || lastS.state !== "lobby") return;
+  if (!n) return;
+  if (!lastS || lastS.state !== "lobby") { warn("የካርቴላ ቁጥር ይምረጡ (choose a card in the next game)"); return; }
   if (lastS.taken.includes(n) && lastS.myCard !== n) { warn("That card is taken."); return; }
   send({ type: "pick", n: n });
 });
@@ -170,6 +201,20 @@ document.getElementById("card").addEventListener("click", function(e){
   lastKey = "";
   drawCard(lastS);
 });
+// counts complete lines (rows, columns, diagonals); center star counts as marked
+function linesOf(card, set){
+  const ok = (c,r) => card[c][r] === 0 || set.has(card[c][r]);
+  let n = 0;
+  for (let i=0;i<5;i++){
+    let row=true, col=true;
+    for (let j=0;j<5;j++){ if(!ok(j,i)) row=false; if(!ok(i,j)) col=false; }
+    if(row) n++; if(col) n++;
+  }
+  let d1=true, d2=true;
+  for (let i=0;i<5;i++){ if(!ok(i,i)) d1=false; if(!ok(i,4-i)) d2=false; }
+  if(d1) n++; if(d2) n++;
+  return n;
+}
 function drawPicker(s){
   const t = new Set(s.taken);
   for (let n=1;n<=200;n++){
@@ -203,16 +248,47 @@ function drawCard(s){
   box.innerHTML = h;
   btn.style.display = (s.state==="playing" && s.inGame) ? "block" : "none";
 }
+function showEnd(s){
+  const m = document.getElementById("endModal");
+  if (s.state !== "result") { m.style.display = "none"; return; }
+  m.style.display = "flex";
+  const grid = document.getElementById("endGrid");
+  if (s.winner === null || !s.winnerCells) {
+    document.getElementById("endTitle").textContent = "Game Completed";
+    document.getElementById("endSub").textContent = "No winner. Entries are refunded.";
+    document.getElementById("endWin").textContent = "";
+    grid.innerHTML = "";
+  } else {
+    const called = new Set(s.called);
+    const cells = s.winnerCells;
+    let h = "";
+    L.forEach((l,i)=>{ h += '<div class="eh" style="background:'+C[i]+'">'+l+'</div>'; });
+    for (let r=0;r<5;r++){
+      for (let c=0;c<5;c++){
+        const v = cells[c][r];
+        const green = v === 0 || called.has(v);
+        h += '<div class="'+(green?'ew':'')+'">'+(v===0?'*':v)+'</div>';
+      }
+    }
+    grid.innerHTML = h;
+    document.getElementById("endTitle").textContent = "Game Completed";
+    document.getElementById("endSub").textContent = "New game will start soon, you will be redirected to the lobby.";
+    document.getElementById("endWin").textContent = esc(s.winnerName) + " (" + s.winner.replace("Card ","") + ") has won the game.";
+    document.getElementById("endWin").innerHTML = "<b>" + esc(s.winnerName) + "</b> (" + esc(s.winner.replace("Card ","")) + ") has won the game.<br><span style='font-size:14px;color:#16a34a'>Prize: " + s.winnerPrize + " Birr</span>";
+  }
+  document.getElementById("endRedir").textContent = "Redirecting to the Lobby in " + s.countdown + " seconds...";
+}
 function draw(s){
   lastS = s;
   const lobby = s.state === "lobby";
   if (lobby && marks.size) marks.clear();
+  if (s.state !== "playing") claimed = false;
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
   document.getElementById("pl").textContent = s.players;
   const adm = document.getElementById("admin");
   adm.style.display = s.isAdmin ? "block" : "none";
-  if (s.isAdmin) drawRoster(s.roster || []);
+  if (s.isAdmin) drawRoster(s);
   const wl = document.getElementById("wallet");
   if (s.balance === undefined) {
     wl.style.display = "none";
@@ -224,7 +300,7 @@ function draw(s){
     document.getElementById("demo").textContent = "Demo Birr only, not real money. Prize = entries minus " + s.housePercent + "% house share.";
   }
   const hint = document.getElementById("hint");
-  hint.textContent = (!s.isAdmin && s.isAdmin !== undefined && s.balance !== undefined && s.balance < s.stake && lobby) ? "You have no Birr to play. Ask the host to add demo Birr to your account." : "";
+  hint.textContent = (!s.isAdmin && lobby && s.balance < s.stake) ? "You have no Birr to play. Ask the host to add demo Birr to your account." : "";
   if (lobby) {
     document.getElementById("l2").textContent = "በመጠበቅ ላይ";
     document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
@@ -248,7 +324,13 @@ function draw(s){
     else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won " + s.winnerPrize + " Birr!";
     else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won " + s.winnerPrize + " Birr." + (s.inGame ? " You lost " + s.stake + " Birr." : "");
     drawCard(s);
+    // stop automatically: as soon as this card has 2 lines, claim BINGO for the player
+    if (s.state === "playing" && s.inGame && s.card && !claimed) {
+      const set = auto ? new Set(s.called) : marks;
+      if (linesOf(s.card, set) >= 2) { claimed = true; claim(); }
+    }
   }
+  showEnd(s);
 }
 function claim(){
   const m = { type: "bingo" };
