@@ -448,14 +448,14 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 Tap the button below to send your deposit request to the host." + hostLine,
+      "💵 💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host." + hostLine,
       hostMarkup("dep")
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Tap the button below to message the host about your demo Birr." + hostLine,
+      "🏧 send your withdraw account below to message the host about your demo Birr." + hostLine,
       hostMarkup("wd")
     );
   }
