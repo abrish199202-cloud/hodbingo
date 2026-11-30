@@ -405,15 +405,14 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.
-Message the host and ask for demo Birr.\nMessage the host and ask for demo Birr.",
+      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 your Birr is ready and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
