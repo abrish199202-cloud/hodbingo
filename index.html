@@ -14,7 +14,6 @@ input{-webkit-user-select:text;user-select:text}
 .wallet{display:flex;gap:6px;margin-bottom:6px}
 .wallet div{flex:1;background:#1f2937;border-radius:10px;padding:5px;text-align:center;font-size:11px;color:#9ca3af}
 .wallet b{display:block;font-size:16px;color:#facc15}
-.demo{text-align:center;font-size:11px;color:#9ca3af;margin-bottom:8px}
 #hint{text-align:center;color:#fb923c;font-size:13px;margin-bottom:8px}
 #lobbyView{display:block}
 #gameView{display:none}
@@ -94,14 +93,13 @@ input{-webkit-user-select:text;user-select:text}
 <div class="stats">
   <div class="stat">ተጫዋቾች<b id="pl">0</b></div>
   <div class="stat"><span id="l2">በመጠበቅ ላይ</span><b id="tm">--</b></div>
-  <div class="stat"><span id="l3">Free cards</span><b id="cl">200</b></div>
+  <div class="stat"><span id="l3">ነፃ ካርድ</span><b id="cl">200</b></div>
 </div>
 <div class="wallet" id="wallet">
-  <div>Demo balance (Birr)<b id="bal">0</b></div>
+  <div>ቀሪ ሒሳብ<b id="bal">0</b></div>
   <div>Entry (Birr)<b id="stk">10</b></div>
-  <div>Prize (Birr)<b id="prz">0</b></div>
+  <div>ደራሽ<b id="prz">0</b></div>
 </div>
-<div class="demo" id="demo">Demo Birr only, not real money.</div>
 
 <div id="lobbyView">
   <div class="adm" id="admin">
@@ -121,7 +119,7 @@ input{-webkit-user-select:text;user-select:text}
   <div id="hint"></div>
   <div class="tb">
     <button id="mode2" onclick="toggleAuto()">Auto marking: ON</button>
-    <div id="pickinfo">የካርቴላ ቁጥር ይምረጡ</div>
+    <div id="pickinfo">ካርቴላ ይምረጡ</div>
   </div>
   <div id="pick"></div>
   <div id="warn2" style="text-align:center;color:#f87171;min-height:18px;margin-top:8px;font-size:13px"></div>
@@ -292,10 +290,9 @@ function drawPicker(s){
   for (let n=1;n<=200;n++){
     document.getElementById("p"+n).className = "pk" + (mine.has(n) ? " mine" : (t.has(n) ? " taken" : ""));
   }
-  const cost = (s.myCards || []).length * s.stake;
   document.getElementById("pickinfo").textContent = mine.size
-    ? "Your cards: " + s.myCards.map(n => "#"+n).join(", ") + " (" + cost + " Birr). Tap a number again to remove."
-    : "Choose up to " + (s.maxCards || 5) + " cards. Each card costs " + s.stake + " Birr.";
+    ? "ካርቴላዎ: " + s.myCards.map(n => "#"+n).join(", ")
+    : "ካርቴላ ይምረጡ";
 }
 function drawCards(s){
   const box = document.getElementById("card");
@@ -373,7 +370,6 @@ function draw(s){
     document.getElementById("bal").textContent = s.balance;
     document.getElementById("stk").textContent = s.stake;
     document.getElementById("prz").textContent = s.prize;
-    document.getElementById("demo").textContent = "Demo Birr only, not real money. Prize = entries minus " + s.housePercent + "% house share.";
   }
   const hint = document.getElementById("hint");
   const need = (s.myCards || []).length ? 0 : s.stake;
@@ -381,7 +377,7 @@ function draw(s){
   if (lobby) {
     document.getElementById("l2").textContent = "በመጠበቅ ላይ";
     document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
-    document.getElementById("l3").textContent = "Free cards";
+    document.getElementById("l3").textContent = "ነፃ ካርድ";
     document.getElementById("cl").textContent = 200 - s.taken.length;
     drawPicker(s);
   } else {
