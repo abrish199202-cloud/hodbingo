@@ -60,8 +60,8 @@ input{-webkit-user-select:text;user-select:text}
 .ch{height:24px;border-radius:6px;text-align:center;line-height:24px;font-weight:bold;font-size:12px;color:#111}
 .cc{height:34px;border-radius:6px;background:#374151;text-align:center;line-height:34px;font-size:15px;font-weight:bold}
 .cc.on{background:#f97316}
-.cc.hint{box-shadow:inset 0 0 0 3px #facc15}
 #bingo{display:none;width:100%;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:16px;font-weight:bold}
+#bingo.locked{background:#4b5563}
 #warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
 /* end-of-game popup, like Red Bingos */
 #endModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;align-items:center;justify-content:center;padding:16px}
@@ -146,7 +146,7 @@ if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebA
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
 const LABELS = {entry:"Game entry", win:"Won the round", lost:"Lost the round", refund:"Refund", host:"Added by host", bonus:"Welcome bonus"};
-let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "", claimed = false;
+let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "", claimed = false, synced = false;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
 for (let r=0;r<15;r++){ for (let c=0;c<5;c++){ const n=c*15+r+1; grid.innerHTML += '<div class="n" id="n'+n+'">'+n+'</div>'; } }
@@ -161,6 +161,8 @@ function warn(t){
   setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+// tell the server which numbers the player has marked (manual mode only)
+function sendMarks(){ send({ type: "mark", auto: auto, marks: auto ? [] : Array.from(marks) }); }
 function showBlock(t){
   stopped = true;
   document.getElementById("blocktext").textContent = t;
@@ -221,6 +223,7 @@ function toggleAuto(){
   document.getElementById("mode2").textContent = auto ? "Auto marking: ON" : "Auto marking: OFF";
   lastKey = "";
   if (lastS) drawCard(lastS);
+  sendMarks();
 }
 document.getElementById("card").addEventListener("click", function(e){
   const v = Number(e.target.getAttribute("data-v"));
@@ -228,6 +231,7 @@ document.getElementById("card").addEventListener("click", function(e){
   if (marks.has(v)) marks.delete(v); else marks.add(v);
   lastKey = "";
   drawCard(lastS);
+  sendMarks();
 });
 // counts complete lines (rows, columns, diagonals); center star counts as marked
 function linesOf(card, set){
@@ -266,15 +270,15 @@ function drawCard(s){
   for (let r=0;r<5;r++){
     for (let c=0;c<5;c++){
       const v = s.card[c][r];
-      const isCalled = s.called.includes(v);
-      const on = v === 0 || (auto ? isCalled : marks.has(v));
-      const hint = !auto && !on && isCalled && s.state === "playing";
-      h += '<div class="cc'+(on?' on':'')+(hint?' hint':'')+'" data-v="'+v+'">'+(v===0?'★':v)+'</div>';
+      const on = v === 0 || (auto ? s.called.includes(v) : marks.has(v));
+      h += '<div class="cc'+(on?' on':'')+'" data-v="'+v+'">'+(v===0?'★':v)+'</div>';
     }
   }
   h += '</div>';
   box.innerHTML = h;
   btn.style.display = (s.state==="playing" && s.inGame) ? "block" : "none";
+  btn.className = s.locked ? "locked" : "";
+  btn.textContent = s.locked ? "BINGO chance passed" : "BINGO!";
 }
 function showEnd(s){
   const m = document.getElementById("endModal");
@@ -309,6 +313,7 @@ function draw(s){
   lastS = s;
   const lobby = s.state === "lobby";
   if (lobby && marks.size) marks.clear();
+  if (lobby) synced = false;
   if (s.state !== "playing") claimed = false;
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
@@ -346,20 +351,22 @@ function draw(s){
     else { cur.textContent = "-"; cur.style.background = "#60a5fa"; }
     document.getElementById("last").innerHTML = s.called.slice(-4,-1).reverse().map(n=>{const t=tag(n);return '<div class="chip" style="background:'+t.c+'">'+t.t+'</div>';}).join("");
     const msg = document.getElementById("msg");
-    if (s.state==="playing") msg.textContent = s.inGame ? "Game is running... 2 lines to win" : "Round in progress. Pick a card next round";
+    if (s.state==="playing") msg.textContent = s.inGame ? (auto ? "Game is running... 2 lines to win" : "Manual: press BINGO! as soon as you have 2 lines. The chance ends at the next number.") : "Round in progress. Pick a card next round";
     else if (s.winner===null) msg.textContent = "No winner. Entries refunded.";
     else if (s.winner==="Card "+s.myCard) msg.textContent = "🎉 You won " + s.winnerPrize + " Birr!";
     else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won " + s.winnerPrize + " Birr." + (s.inGame ? " You lost " + s.stake + " Birr." : "");
     drawCard(s);
-    // stop automatically: as soon as this card has 2 lines, claim BINGO for the player
-    if (s.state === "playing" && s.inGame && s.card && !claimed) {
-      const set = auto ? new Set(s.called) : marks;
-      if (linesOf(s.card, set) >= 2) { claimed = true; claim(); }
+    // send the manual marks once at the start of each round
+    if (s.state === "playing" && !synced) { synced = true; sendMarks(); }
+    // auto mode only: as soon as this card has 2 lines, BINGO is claimed for the player
+    if (auto && s.state === "playing" && s.inGame && s.card && !claimed) {
+      if (linesOf(s.card, new Set(s.called)) >= 2) { claimed = true; claim(); }
     }
   }
   showEnd(s);
 }
 function claim(){
+  if (lastS && lastS.locked) { warn("Your BINGO chance has passed for this round."); return; }
   const m = { type: "bingo" };
   if (!auto) m.marks = Array.from(marks);
   send(m);
@@ -375,6 +382,7 @@ function connect(){
     if (d.type === "state") draw(d);
     else if (d.type === "history") showHistory(d);
     else if (d.type === "taken") warn("That card was just taken.");
+    else if (d.type === "missed") warn("You missed your BINGO chance this round.");
     else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
     else if (d.type === "nofunds") warn("Not enough demo Birr. Ask the host to add Birr.");
     else if (d.type === "badamount") warn("Check the player ID and the amount.");
