@@ -240,11 +240,16 @@ function balanceOf(ws) {
   return wallets[k];
 }
 
+// Auto marking ON: up to 5 cards. Auto marking OFF (manual): only 1 card.
+function maxFor(ws) {
+  return ws.manual ? 1 : MAX_CARDS_PER_PLAYER;
+}
+
 function sendTo(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
-// Cards are owned per card number. A player can hold up to MAX_CARDS_PER_PLAYER.
+// Cards are owned per card number. A player can hold up to the limit for their mode.
 function removeCard(ws, n) {
   if (owners[n] === ws) delete owners[n];
   ws.cards = (ws.cards || []).filter((x) => x !== n);
@@ -405,15 +410,14 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵  account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.
-Message the host.\nMessage the host and ask for demo Birr.",
+      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧  your money is ready and can be withdraw.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -679,7 +683,7 @@ function broadcast() {
         locked: !!c.locked,
         balance: balanceOf(c),
         stake: STAKE,
-        maxCards: MAX_CARDS_PER_PLAYER,
+        maxCards: maxFor(c),
         prize: prizeNow,
         housePercent: HOUSE_PERCENT,
         isAdmin: isAdmin,
@@ -746,6 +750,11 @@ wss.on("connection", (ws) => {
     if (d.type === "mark") {
       // manual mode: the client tells us which numbers the player has marked
       ws.manual = !d.auto;
+      // switching to manual in the lobby keeps only the first card
+      if (state === "lobby" && ws.cards.length > maxFor(ws)) {
+        ws.cards.slice(maxFor(ws)).forEach((n) => removeCard(ws, n));
+        broadcast();
+      }
       ws.marks = Array.isArray(d.marks) ? d.marks.map(Number) : [];
       if (ws.manual && state === "playing" && ws.cards.length && ws.reachedAt === undefined) {
         const set = new Set(ws.marks.filter((n) => called.includes(n)));
@@ -787,7 +796,7 @@ wss.on("connection", (ws) => {
         sendTo(ws, { type: "taken" });
         return;
       }
-      if (ws.cards.length >= MAX_CARDS_PER_PLAYER) {
+      if (ws.cards.length >= maxFor(ws)) {
         sendTo(ws, { type: "maxcards" });
         return;
       }
