@@ -342,7 +342,18 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵  account tele 0962458881 CBE 1000304541378 Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      "💵  account tele 0962458881 (Abrham) CBE 1000304541378 Birr is added to your account by the host መመሪያ
+
+ 1. ከላይ ባለው አካውንት ገንዘቡን ያስገቡ።
+
+ 2. ብሩን ስትልኩ ከባንኩ የሚደርስዎትን ሙሉ የአጭር የጽሁፍ መልእክት (SMS) ኮፒ ያድርጉ።
+
+ 3. አሁን ከታች ባለው የቴሌግራም መላኪያ ላይ ፔስት (paste) በማድረግ ይላኩልኝ።
+@Hodyie
+
+እባክዎን የደረሰዎትን ሙሉ SMS መልእክት ይላኩ!
+
+የሚያጋጥማቹ የክፍያ ችግር ካለ በዚ @Hodyieየእርዳታ አገልግሎት አካውንት በኩል ማዉራት ይችላሉ!.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
