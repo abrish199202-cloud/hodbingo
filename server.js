@@ -342,12 +342,7 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵  account tele 0962458881 (Abrham) CBE 1000304541378 Birr is added to your account by the host Instructions
-Deposit the money into the account above.
-When you send the money, copy the full SMS text message you receive from the bank.
-Now paste it in the Telegram delivery below and send it to me.
-@Hodyie Please send the full SMS message you received!
-If you encounter any payment problems, you can contact the support account at @Hodyie assistance \nMessage the host and ask for demo Birr.",
+      "💵  account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host \nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
