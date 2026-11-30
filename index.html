@@ -15,6 +15,7 @@ input{-webkit-user-select:text;user-select:text}
 .wallet div{flex:1;background:#1f2937;border-radius:10px;padding:5px;text-align:center;font-size:11px;color:#9ca3af}
 .wallet b{display:block;font-size:16px;color:#facc15}
 #hint{text-align:center;color:#fb923c;font-size:13px;margin-bottom:8px}
+#offline{display:none;text-align:center;background:#7c2d12;color:#fff;border-radius:10px;padding:8px;margin-bottom:8px;font-size:13px}
 #lobbyView{display:block}
 #gameView{display:none}
 #blockbox{display:none;position:fixed;inset:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
@@ -64,7 +65,6 @@ input{-webkit-user-select:text;user-select:text}
 .bb{display:none;width:100%;margin-top:6px;padding:8px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:15px;font-weight:bold}
 .bb.locked{background:#4b5563}
 #warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
-/* end-of-game popup: winning cells green, everything else white */
 #endModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;align-items:center;justify-content:center;padding:16px}
 .endBox{background:#fff;color:#222;border-radius:16px;width:100%;max-width:340px;padding:18px 14px;text-align:center}
 .endBox h2{margin:0 0 8px;font-size:22px;color:#333}
@@ -102,6 +102,7 @@ input{-webkit-user-select:text;user-select:text}
 </div>
 
 <div id="lobbyView">
+  <div id="offline">Host is offline. The game will start when the host comes online.</div>
   <div class="adm" id="admin">
     <div class="admt">Host panel: tap a player to see the last hour of their activity</div>
     <div id="houseline"></div>
@@ -160,7 +161,6 @@ function warn(t){
   setTimeout(()=>{ document.getElementById("warn").textContent = ""; document.getElementById("warn2").textContent = ""; }, 3000);
 }
 function send(o){ if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
-// tell the server which numbers the player has marked (manual mode only)
 function sendMarks(){ send({ type: "mark", auto: auto, marks: auto ? [] : Array.from(marks) }); }
 function showBlock(t){
   stopped = true;
@@ -209,7 +209,6 @@ document.getElementById("roster").addEventListener("click", function(e){
   document.getElementById("tid").value = id;
   send({ type: "history", id: id });
 });
-// picking cards: tap a free number to add it, tap your own number again to remove it
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
   if (!n || !lastS) return;
@@ -217,7 +216,7 @@ document.getElementById("pick").addEventListener("click", function(e){
   const mine = lastS.myCards || [];
   if (!mine.includes(n)) {
     if (lastS.taken.includes(n)) { warn("That card is taken."); return; }
-    if (mine.length >= (lastS.maxCards || 5)) { warn("Maximum " + (lastS.maxCards || 5) + " cards per player."); return; }
+    if (mine.length >= (lastS.maxCards || 5)) { warn("Maximum cards reached for this mode."); return; }
   }
   send({ type: "pick", n: n });
 });
@@ -229,7 +228,6 @@ function toggleAuto(){
   if (lastS) drawCards(lastS);
   sendMarks();
 }
-// one listener for all cards: a BINGO button or a number cell
 document.getElementById("card").addEventListener("click", function(e){
   const b = e.target.closest(".bb");
   if (b) { claim(Number(b.getAttribute("data-cn"))); return; }
@@ -242,7 +240,6 @@ document.getElementById("card").addEventListener("click", function(e){
   drawCards(lastS);
   sendMarks();
 });
-// win patterns: 2 complete lines (rows, columns, diagonals), OR the 4 corners plus at least 1 line
 function linesOf(card, set){
   const ok = (c,r) => card[c][r] === 0 || set.has(card[c][r]);
   let n = 0;
@@ -264,7 +261,6 @@ function winsCard(card, set){
   const n = linesOf(card, set);
   return n >= 2 || (cornersOk(card, set) && n >= 1);
 }
-// returns the set of "c,r" cells that belong to the completed pattern (used for the end screen)
 function winningCells(cells, called){
   const set = new Set(called);
   const ok = (c,r) => cells[c][r] === 0 || set.has(cells[c][r]);
@@ -358,6 +354,7 @@ function draw(s){
   if (s.state !== "playing") claimed = false;
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
+  document.getElementById("offline").style.display = (lobby && s.hostOnline === false) ? "block" : "none";
   document.getElementById("pl").textContent = s.players;
   const adm = document.getElementById("admin");
   adm.style.display = s.isAdmin ? "block" : "none";
@@ -373,7 +370,7 @@ function draw(s){
   }
   const hint = document.getElementById("hint");
   const need = (s.myCards || []).length ? 0 : s.stake;
-  hint.textContent = (!s.isAdmin && lobby && s.balance < need) ? "You need at least " + s.stake + " Birr to pick a card. Ask the host to add demo Birr." : "";
+  hint.textContent = (!s.isAdmin && lobby && s.balance < need) ? "You need at least " + s.stake + " Birr to pick a card. Ask the host to add Birr." : "";
   if (lobby) {
     document.getElementById("l2").textContent = "በመጠበቅ ላይ";
     document.getElementById("tm").textContent = s.players === 0 ? "--" : s.countdown;
@@ -397,9 +394,7 @@ function draw(s){
     else if (s.youWon) msg.textContent = "🎉 You won " + s.winnerPrize + " Birr!";
     else msg.textContent = (s.winnerName ? s.winnerName + " " : "") + "(" + s.winner + ") won " + s.winnerPrize + " Birr." + (s.inGame ? " You lost " + (s.myCards.length * s.stake) + " Birr." : "");
     drawCards(s);
-    // send the manual marks once at the start of each round
     if (s.state === "playing" && !synced) { synced = true; sendMarks(); }
-    // auto mode only: as soon as any card wins, BINGO is claimed for that card
     if (auto && s.state === "playing" && s.inGame && !claimed) {
       const set = new Set(s.called);
       const win = s.cards.find(c => winsCard(c.grid, set));
@@ -425,7 +420,7 @@ function connect(){
     if (d.type === "state") draw(d);
     else if (d.type === "history") showHistory(d);
     else if (d.type === "taken") warn("That card was just taken.");
-    else if (d.type === "maxcards") warn("Maximum 5 cards per player.");
+    else if (d.type === "maxcards") warn("Maximum cards reached for this mode.");
     else if (d.type === "missed") warn("You missed your BINGO chance this round.");
     else if (d.type === "invalid") warn("Not a valid BINGO on that card yet. You need 2 lines, or 4 corners plus a line.");
     else if (d.type === "nofunds") warn("Not enough demo Birr for that many cards. Ask the host to add Birr.");
