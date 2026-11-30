@@ -329,17 +329,24 @@ function askRegister(chatId, name) {
   );
 }
 
-// Sends the host a short message with the player's name and ID
-async function notifyHost(m, kind) {
+// Sends the host a short message with the player's name and IDasync function notifyHost(m, kind) {
+  async function notifyHost(m, kind) {
   if (!BOT_TOKEN) return;
   const u = m.from;
   const who = (u.first_name || "Player") + (u.last_name ? " " + u.last_name : "");
   const uname = u.username ? " (@" + u.username + ")" : "";
-  const text = who + uname + " (ID " + u.id + ") asks to " + kind + " demo Birr.";
+  const bal = wallets[String(u.id)] === undefined ? START_BALANCE : wallets[String(u.id)];
+  const text =
+    who + uname + "\n" +
+    "ID: " + u.id + "\n" +
+    "Balance: " + bal + " Birr\n" +
+    "Asks to " + kind + " demo Birr.";
   for (const hid of Array.from(ADMINS)) {
     await say(hid, text);
   }
 }
+
+
 
 async function handleCallback(q) {
   if (!q || !q.from) return;
