@@ -23,9 +23,15 @@ input{-webkit-user-select:text;user-select:text}
 .admt{font-size:12px;color:#93c5fd;margin-bottom:6px}
 #houseline{font-size:12px;color:#facc15;margin-bottom:6px}
 #roster{max-height:150px;overflow-y:auto;margin-bottom:6px}
-.rr{display:flex;justify-content:space-between;gap:6px;font-size:12px;padding:4px 2px;border-bottom:1px solid #374151}
+.rr{display:flex;justify-content:space-between;gap:6px;font-size:12px;padding:4px 2px;border-bottom:1px solid #374151;cursor:pointer}
 .rr .on{color:#4ade80}
 .rr .off{color:#6b7280}
+#histbox{display:none;background:#111827;border-radius:8px;padding:8px;margin-bottom:8px;font-size:12px}
+#histbox .hh{display:flex;justify-content:space-between;margin-bottom:6px;color:#93c5fd}
+#histbox .hl{padding:3px 0;border-bottom:1px solid #1f2937}
+#histbox .plus{color:#4ade80}
+#histbox .minus{color:#f87171}
+#histbox button{background:#374151;color:#fff;border:0;border-radius:8px;padding:2px 8px;font-size:12px}
 .dep{display:flex;gap:6px}
 .dep input{flex:1;min-width:0;padding:8px;border-radius:10px;border:1px solid #374151;background:#111827;color:#fff;font-size:14px}
 .dep button{padding:8px 14px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
@@ -67,7 +73,6 @@ input{-webkit-user-select:text;user-select:text}
 .eg div{height:38px;line-height:38px;border-radius:4px;background:#1f2937;color:#fff;font-size:14px}
 .eg .eh{height:30px;line-height:30px;font-weight:bold;color:#fff}
 .eg .ew{background:#6ee79b;color:#fff;font-weight:bold}
-.eg .ef{background:#4ade80}
 .endBox .redir{margin-top:10px;color:#333;font-size:13px}
 </style>
 </head>
@@ -98,9 +103,13 @@ input{-webkit-user-select:text;user-select:text}
 
 <div id="lobbyView">
   <div class="adm" id="admin">
-    <div class="admt">Host panel: all players and balances (tap an ID to fill the box)</div>
+    <div class="admt">Host panel: tap a player to see the last hour of their activity</div>
     <div id="houseline"></div>
     <div id="roster"></div>
+    <div id="histbox">
+      <div class="hh"><span id="histtitle"></span><button onclick="closeHist()">Close</button></div>
+      <div id="histbody"></div>
+    </div>
     <div class="dep">
       <input id="tid" type="text" inputmode="numeric" placeholder="Player ID">
       <input id="amt" type="number" inputmode="numeric" placeholder="Birr">
@@ -136,6 +145,7 @@ input{-webkit-user-select:text;user-select:text}
 if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); }
 const L = ["B","I","N","G","O"];
 const C = ["#eab308","#4ade80","#60a5fa","#f87171","#c084fc"];
+const LABELS = {entry:"Game entry", win:"Won the round", lost:"Lost the round", refund:"Refund", host:"Added by host", bonus:"Welcome bonus"};
 let ws, auto = true, marks = new Set(), lastKey = "", lastS = null, stopped = false, lastRoster = "", claimed = false;
 const grid = document.getElementById("grid");
 L.forEach((l,i)=>{grid.innerHTML += '<div class="h" style="background:'+C[i]+'">'+l+'</div>';});
@@ -164,6 +174,21 @@ function addBirr(){
   send({ type: "deposit", target: id, amount: amt });
   document.getElementById("amt").value = "";
 }
+function closeHist(){ document.getElementById("histbox").style.display = "none"; }
+function showHistory(d){
+  const box = document.getElementById("histbox");
+  box.style.display = "block";
+  document.getElementById("histtitle").textContent = d.name + " (" + d.id + "): last hour";
+  const body = document.getElementById("histbody");
+  if (d.note) { body.innerHTML = "<div>" + esc(d.note) + "</div>"; return; }
+  if (!d.rows.length) { body.innerHTML = "<div style='color:#9ca3af'>No activity in the last hour.</div>"; return; }
+  body.innerHTML = d.rows.slice().reverse().map(function(e){
+    const time = new Date(e.t).toLocaleTimeString("en-GB", {hour:"2-digit", minute:"2-digit", timeZone:"Africa/Addis_Ababa"});
+    const sign = e.d > 0 ? "plus" : (e.d < 0 ? "minus" : "");
+    const amt = (e.d > 0 ? "+" : "") + e.d;
+    return '<div class="hl">'+time+'  <span class="'+sign+'">'+amt+' Birr</span>  '+esc(LABELS[e.w] || e.w)+' <span style="color:#6b7280">(balance '+e.b+')</span></div>';
+  }).join("");
+}
 function drawRoster(s){
   const r = s.roster || [];
   const k = JSON.stringify(r) + s.houseTotal + s.onlineCount;
@@ -178,7 +203,10 @@ function drawRoster(s){
 }
 document.getElementById("roster").addEventListener("click", function(e){
   const row = e.target.closest(".rr");
-  if (row) document.getElementById("tid").value = row.getAttribute("data-id");
+  if (!row) return;
+  const id = row.getAttribute("data-id");
+  document.getElementById("tid").value = id;
+  send({ type: "history", id: id });
 });
 document.getElementById("pick").addEventListener("click", function(e){
   const n = Number(e.target.getAttribute("data-n"));
@@ -273,7 +301,6 @@ function showEnd(s){
     grid.innerHTML = h;
     document.getElementById("endTitle").textContent = "Game Completed";
     document.getElementById("endSub").textContent = "New game will start soon, you will be redirected to the lobby.";
-    document.getElementById("endWin").textContent = esc(s.winnerName) + " (" + s.winner.replace("Card ","") + ") has won the game.";
     document.getElementById("endWin").innerHTML = "<b>" + esc(s.winnerName) + "</b> (" + esc(s.winner.replace("Card ","")) + ") has won the game.<br><span style='font-size:14px;color:#16a34a'>Prize: " + s.winnerPrize + " Birr</span>";
   }
   document.getElementById("endRedir").textContent = "Redirecting to the Lobby in " + s.countdown + " seconds...";
@@ -346,11 +373,12 @@ function connect(){
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (d.type === "state") draw(d);
+    else if (d.type === "history") showHistory(d);
     else if (d.type === "taken") warn("That card was just taken.");
     else if (d.type === "invalid") warn("Not a valid BINGO yet! You need 2 lines.");
     else if (d.type === "nofunds") warn("Not enough demo Birr. Ask the host to add Birr.");
     else if (d.type === "badamount") warn("Check the player ID and the amount.");
-    else if (d.type === "notadmin") warn("Only the host can add Birr.");
+    else if (d.type === "notadmin") warn("Only the host can do that.");
     else if (d.type === "blocked") showBlock("You can't join this game.");
     else if (d.type === "denied") showBlock(d.reason || "You can't join this game.");
   };
