@@ -63,16 +63,16 @@ input{-webkit-user-select:text;user-select:text}
 #bingo{display:none;width:100%;margin-top:8px;padding:10px;border:0;border-radius:10px;background:#22c55e;color:#fff;font-size:16px;font-weight:bold}
 #bingo.locked{background:#4b5563}
 #warn{text-align:center;color:#f87171;min-height:16px;margin-top:6px;font-size:12px}
-/* end-of-game popup, like Red Bingos */
+/* end-of-game popup: winning line green, everything else white */
 #endModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;align-items:center;justify-content:center;padding:16px}
 .endBox{background:#fff;color:#222;border-radius:16px;width:100%;max-width:340px;padding:18px 14px;text-align:center}
 .endBox h2{margin:0 0 8px;font-size:22px;color:#333}
 .endBox p{margin:6px 0;color:#555;font-size:14px}
 .endBox .winline{margin:14px 0;font-size:17px;color:#111}
-.eg{display:grid;grid-template-columns:repeat(5,1fr);gap:3px;margin:10px auto;max-width:260px}
-.eg div{height:38px;line-height:38px;border-radius:4px;background:#1f2937;color:#fff;font-size:14px}
-.eg .eh{height:30px;line-height:30px;font-weight:bold;color:#fff}
-.eg .ew{background:#6ee79b;color:#fff;font-weight:bold}
+.eg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:10px auto;max-width:260px}
+.eg div{height:38px;line-height:38px;border-radius:6px;background:#ffffff;color:#222;border:1px solid #d1d5db;font-size:14px;font-weight:600}
+.eg .eh{height:30px;line-height:30px;font-weight:bold;color:#fff;border:0}
+.eg .ew{background:#22c55e;color:#fff;font-weight:bold;border:1px solid #16a34a}
 .endBox .redir{margin-top:10px;color:#333;font-size:13px}
 </style>
 </head>
@@ -247,6 +247,20 @@ function linesOf(card, set){
   if(d1) n++; if(d2) n++;
   return n;
 }
+// returns the set of "c,r" cells that belong to a complete line (used for the end screen)
+function winningCells(cells, called){
+  const set = new Set(called);
+  const ok = (c,r) => cells[c][r] === 0 || set.has(cells[c][r]);
+  const hit = new Set();
+  const mark = (list) => { if (list.every(p => ok(p[0], p[1]))) list.forEach(p => hit.add(p[0]+","+p[1])); };
+  for (let i=0;i<5;i++){
+    mark([0,1,2,3,4].map(j => [j, i]));
+    mark([0,1,2,3,4].map(j => [i, j]));
+  }
+  mark([0,1,2,3,4].map(i => [i, i]));
+  mark([0,1,2,3,4].map(i => [i, 4-i]));
+  return hit;
+}
 function drawPicker(s){
   const t = new Set(s.taken);
   for (let n=1;n<=200;n++){
@@ -257,7 +271,7 @@ function drawPicker(s){
 function drawCard(s){
   const box = document.getElementById("card");
   const btn = document.getElementById("bingo");
-  const key = JSON.stringify([s.card, s.called.length, Array.from(marks), auto, s.state, s.inGame]);
+  const key = JSON.stringify([s.card, s.called.length, Array.from(marks), auto, s.state, s.inGame, s.locked]);
   if (key === lastKey) return;
   lastKey = key;
   if (!s.card) {
@@ -291,15 +305,15 @@ function showEnd(s){
     document.getElementById("endWin").textContent = "";
     grid.innerHTML = "";
   } else {
-    const called = new Set(s.called);
     const cells = s.winnerCells;
+    const hit = winningCells(cells, s.called);
     let h = "";
     L.forEach((l,i)=>{ h += '<div class="eh" style="background:'+C[i]+'">'+l+'</div>'; });
     for (let r=0;r<5;r++){
       for (let c=0;c<5;c++){
         const v = cells[c][r];
-        const green = v === 0 || called.has(v);
-        h += '<div class="'+(green?'ew':'')+'">'+(v===0?'*':v)+'</div>';
+        const won = hit.has(c+","+r);
+        h += '<div class="'+(won?'ew':'')+'">'+(v===0?'*':v)+'</div>';
       }
     }
     grid.innerHTML = h;
