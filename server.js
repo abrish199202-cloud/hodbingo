@@ -52,7 +52,6 @@ const MAX_BALANCE = 100000;
 const wallets = {};
 const registered = {}; // telegram id -> true
 const names = {}; // telegram id -> first name
-const unames = {}; // telegram id -> @username
 let houseTotal = 0;
 
 let state = "lobby";
@@ -264,7 +263,6 @@ async function handleUpdate(u) {
   const name = m.from.first_name || m.from.username || "Player";
   if (BLOCKED.has(id)) return;
   names[id] = name;
-  if (m.from.username) unames[id] = m.from.username;
 
   // the player shared a contact
   if (m.contact) {
@@ -450,7 +448,6 @@ function handleAuth(ws, initData) {
   ws.tgId = id;
   ws.tgName = u.first_name || u.username || "Player";
   names[id] = ws.tgName;
-  if (u.username) unames[id] = u.username;
   console.log("JOIN", id, ws.tgName, u.username || "");
   broadcast();
 }
@@ -548,25 +545,6 @@ function callNext() {
   called.push(pool.splice(i, 1)[0]);
 }
 
-// Stops the game by itself when any card has 2 lines
-function checkAutoWin() {
-  if (state !== "playing") return;
-  const marked = new Set(called);
-  for (const p of Object.values(owners)) {
-    if (!p.cardNo) continue;
-    if (countLines(CARDS[p.cardNo - 1], marked) >= LINES_TO_WIN) {
-      addBalance(walletKey(p), roundPrize, "win");
-      finishRound({
-        card: p.cardNo,
-        name: p.tgName || "Player",
-        prize: roundPrize,
-        id: p.tgId || "",
-      });
-      return;
-    }
-  }
-}
-
 function broadcast() {
   const taken = Object.keys(owners).map(Number);
   const potNow = taken.length * STAKE;
@@ -592,7 +570,6 @@ function broadcast() {
     roster = Array.from(ids).map((k) => ({
       id: k,
       name: names[k] || (online[k] && online[k].tgName) || "Player",
-      user: unames[k] || "",
       balance: wallets[k] === undefined ? START_BALANCE : wallets[k],
       online: !!online[k],
       card: online[k] ? online[k].cardNo : 0,
@@ -615,6 +592,7 @@ function broadcast() {
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
         winnerPrize: winner ? winner.prize : 0,
+        winnerCells: winner && winner.card ? CARDS[winner.card - 1] : null,
         card: c.cardNo ? CARDS[c.cardNo - 1] : null,
         myCard: c.cardNo,
         inGame: c.cardNo > 0,
@@ -645,10 +623,7 @@ setInterval(() => {
       backToLobby();
     } else {
       tick++;
-      if (tick % CALL_SECONDS === 0) {
-        callNext();
-        checkAutoWin();
-      }
+      if (tick % CALL_SECONDS === 0) callNext();
     }
   } else if (state === "result") {
     countdown--;
@@ -748,4 +723,3 @@ async function start() {
   }
 }
 start();
-winnerCells: winner && winner.card ? CARDS[winner.card - 1] : null,
