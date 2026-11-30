@@ -410,7 +410,10 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      "💵 account 
+      tele bir 0962458881 (Abrham) 
+      CBE 1000304541378 Birr የላኩበትን ደረሰኝ በውስጥ ይላኩልን is added to your account by the host.
+Message the host and ask for demo Birr..\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
