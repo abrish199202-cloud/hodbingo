@@ -42,9 +42,10 @@ const RESULT_SECONDS = 10;
 const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
+const MAX_CARDS_PER_PLAYER = 5;
 
 // DEMO BIRR ONLY: not real money
-const STAKE = 10;
+const STAKE = 10; // per card
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
 const MAX_DEPOSIT = 10000;
@@ -64,7 +65,8 @@ let nextId = 1;
 let roundPrize = 0;
 let roundHouse = 0;
 let roundKeys = [];
-const owners = {}; // card number -> player
+let roundCost = {}; // wallet key -> Birr paid for this round
+const owners = {}; // card number -> player connection
 
 // ---------- Database helpers ----------
 async function dbPipe(cmds) {
@@ -242,6 +244,30 @@ function sendTo(ws, obj) {
   if (ws.readyState === 1) ws.send(JSON.stringify(obj));
 }
 
+// Cards are owned per card number. A player can hold up to MAX_CARDS_PER_PLAYER.
+function removeCard(ws, n) {
+  if (owners[n] === ws) delete owners[n];
+  ws.cards = (ws.cards || []).filter((x) => x !== n);
+}
+
+function release(ws) {
+  (ws.cards || []).forEach((n) => {
+    if (owners[n] === ws) delete owners[n];
+  });
+  ws.cards = [];
+}
+
+// Every connection that currently holds at least one card
+function lobbyPlayers() {
+  const set = new Set();
+  Object.values(owners).forEach((w) => set.add(w));
+  return Array.from(set);
+}
+
+function playerCount() {
+  return lobbyPlayers().length;
+}
+
 // ---------- Telegram bot chat (registration and menu commands) ----------
 async function tg(method, body) {
   try {
@@ -387,7 +413,7 @@ Message the host and ask for demo Birr.\nMessage the host and ask for demo Birr.
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 your real money ready can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 your Birr is ready and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -475,7 +501,7 @@ function handleAuth(ws, initData) {
     ws.close();
     return;
   }
-  // one connection per person
+  // one connection per person: the old one gives up its cards
   wss.clients.forEach((c) => {
     if (c !== ws && c.tgId === id) {
       release(c);
@@ -490,20 +516,12 @@ function handleAuth(ws, initData) {
   broadcast();
 }
 
-function playerCount() {
-  return Object.keys(owners).length;
-}
-
-function release(ws) {
-  if (ws.cardNo && owners[ws.cardNo] === ws) delete owners[ws.cardNo];
-  ws.cardNo = 0;
-}
-
 function startRound() {
-  // players who cannot pay lose their card
+  // players who cannot pay for all their cards lose their cards
   const payers = [];
-  Object.values(owners).forEach((p) => {
-    if (balanceOf(p) >= STAKE) {
+  lobbyPlayers().forEach((p) => {
+    const cost = (p.cards || []).length * STAKE;
+    if (cost > 0 && balanceOf(p) >= cost) {
       payers.push(p);
     } else {
       sendTo(p, { type: "nofunds" });
@@ -514,11 +532,20 @@ function startRound() {
     countdown = LOBBY_SECONDS;
     return;
   }
-  roundKeys = payers.map(walletKey);
+  roundKeys = [];
+  roundCost = {};
+  let cardsSold = 0;
   const batch = [];
-  roundKeys.forEach((k) => addBalance(k, -STAKE, "entry", batch));
+  payers.forEach((p) => {
+    const k = walletKey(p);
+    const cost = p.cards.length * STAKE;
+    roundKeys.push(k);
+    roundCost[k] = cost;
+    cardsSold += p.cards.length;
+    addBalance(k, -cost, "entry", batch);
+  });
   save(batch);
-  const potTotal = payers.length * STAKE;
+  const potTotal = cardsSold * STAKE;
   roundPrize = potTotal - Math.floor((potTotal * HOUSE_PERCENT) / 100);
   roundHouse = potTotal - roundPrize;
   state = "playing";
@@ -530,9 +557,10 @@ function startRound() {
 
 function refundRound() {
   const batch = [];
-  roundKeys.forEach((k) => addBalance(k, STAKE, "refund", batch));
+  roundKeys.forEach((k) => addBalance(k, roundCost[k] || 0, "refund", batch));
   save(batch);
   roundKeys = [];
+  roundCost = {};
 }
 
 function finishRound(w) {
@@ -558,7 +586,7 @@ function finishRound(w) {
   if (w) {
     // every other player in this round gets a "Lost" line in their history
     roundKeys.forEach((k) => {
-      if (k !== w.id) cmds.push(histCmd(k, 0, wallets[k] || 0, "lost"));
+      if (k !== w.key) cmds.push(histCmd(k, 0, wallets[k] || 0, "lost"));
     });
     houseTotal += roundHouse;
     cmds.push(["HINCRBY", "stats", "house", String(roundHouse)]);
@@ -575,9 +603,10 @@ function backToLobby() {
   roundPrize = 0;
   roundHouse = 0;
   roundKeys = [];
+  roundCost = {};
   Object.keys(owners).forEach((k) => delete owners[k]);
   wss.clients.forEach((c) => {
-    c.cardNo = 0;
+    c.cards = [];
     c.marks = [];
     c.reachedAt = undefined;
     c.locked = false;
@@ -588,7 +617,7 @@ function callNext() {
   if (pool.length === 0) return finishRound(null);
   const i = Math.floor(Math.random() * pool.length);
   called.push(pool.splice(i, 1)[0]);
-  // a manual player who had a win pattern and did not press BINGO before this call loses that chance
+  // a manual player who had a win and did not press BINGO before this call loses that chance
   wss.clients.forEach((c) => {
     if (c.reachedAt !== undefined && called.length > c.reachedAt) c.locked = true;
   });
@@ -621,7 +650,7 @@ function broadcast() {
       name: names[k] || (online[k] && online[k].tgName) || "Player",
       balance: wallets[k] === undefined ? START_BALANCE : wallets[k],
       online: !!online[k],
-      card: online[k] ? online[k].cardNo : 0,
+      card: online[k] && online[k].cards ? online[k].cards.join(", ") : "",
     }));
     roster.sort((a, b) => (b.online - a.online) || (b.balance - a.balance));
     roster = roster.slice(0, 300);
@@ -630,24 +659,27 @@ function broadcast() {
   wss.clients.forEach((c) => {
     if (c.readyState !== 1 || !c.authed) return;
     const isAdmin = !!c.tgId && ADMINS.has(c.tgId);
+    const myCards = c.cards || [];
     c.send(
       JSON.stringify({
         type: "state",
         state,
         countdown,
         called,
-        players: taken.length,
+        players: playerCount(),
         taken,
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
         winnerPrize: winner ? winner.prize : 0,
-        winnerCells: winner && winner.card ? CARDS[winner.card - 1] : null,
-        card: c.cardNo ? CARDS[c.cardNo - 1] : null,
-        myCard: c.cardNo,
-        inGame: c.cardNo > 0,
+        winnerCells: winner ? CARDS[winner.card - 1] : null,
+        youWon: !!winner && winner.key === walletKey(c),
+        myCards: myCards,
+        cards: myCards.map((n) => ({ n: n, grid: CARDS[n - 1] })),
+        inGame: myCards.length > 0,
         locked: !!c.locked,
         balance: balanceOf(c),
         stake: STAKE,
+        maxCards: MAX_CARDS_PER_PLAYER,
         prize: prizeNow,
         housePercent: HOUSE_PERCENT,
         isAdmin: isAdmin,
@@ -684,10 +716,10 @@ setInterval(() => {
 
 wss.on("connection", (ws) => {
   ws.wid = nextId++;
-  ws.cardNo = 0;
+  ws.cards = []; // card numbers this player holds
   ws.manual = false; // true when this player marks numbers by hand
   ws.marks = [];
-  ws.reachedAt = undefined; // called-count when the player first had a win pattern (manual mode)
+  ws.reachedAt = undefined; // called-count when the player first had a win (manual mode)
   ws.locked = false; // true once the chance has passed this round
   ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
@@ -715,13 +747,10 @@ wss.on("connection", (ws) => {
       // manual mode: the client tells us which numbers the player has marked
       ws.manual = !d.auto;
       ws.marks = Array.isArray(d.marks) ? d.marks.map(Number) : [];
-      if (ws.manual && state === "playing" && ws.cardNo && ws.reachedAt === undefined) {
-        const card = CARDS[ws.cardNo - 1];
-        const mine = new Set(card.flat());
-        const marked = new Set(ws.marks.filter((n) => called.includes(n) && mine.has(n)));
-        if (winsCard(card, marked)) {
-          ws.reachedAt = called.length;
-        }
+      if (ws.manual && state === "playing" && ws.cards.length && ws.reachedAt === undefined) {
+        const set = new Set(ws.marks.filter((n) => called.includes(n)));
+        const anyWin = ws.cards.some((cn) => winsCard(CARDS[cn - 1], set));
+        if (anyWin) ws.reachedAt = called.length;
       }
       return;
     }
@@ -748,36 +777,46 @@ wss.on("connection", (ws) => {
     } else if (d.type === "pick" && state === "lobby") {
       const n = Number(d.n);
       if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
+      // tapping one of your own cards again removes it
+      if (ws.cards.includes(n)) {
+        removeCard(ws, n);
+        broadcast();
+        return;
+      }
       if (owners[n] && owners[n] !== ws) {
         sendTo(ws, { type: "taken" });
         return;
       }
-      if (balanceOf(ws) < STAKE) {
+      if (ws.cards.length >= MAX_CARDS_PER_PLAYER) {
+        sendTo(ws, { type: "maxcards" });
+        return;
+      }
+      if (balanceOf(ws) < (ws.cards.length + 1) * STAKE) {
         sendTo(ws, { type: "nofunds" });
         return;
       }
-      release(ws);
       owners[n] = ws;
-      ws.cardNo = n;
+      ws.cards.push(n);
       broadcast();
-    } else if (d.type === "bingo" && state === "playing" && ws.cardNo) {
+    } else if (d.type === "bingo" && state === "playing" && ws.cards.length) {
       if (ws.manual && ws.locked) {
         sendTo(ws, { type: "missed" });
         return;
       }
-      const card = CARDS[ws.cardNo - 1];
-      const mine = new Set(card.flat());
       const src = Array.isArray(d.marks) ? d.marks : called;
-      const marked = new Set(
-        src.filter((n) => called.includes(n) && mine.has(n))
-      );
-      if (winsCard(card, marked)) {
-        addBalance(walletKey(ws), roundPrize, "win");
+      const set = new Set(src.filter((n) => called.includes(n)));
+      // the player can press BINGO on one card; otherwise all cards are checked
+      const toCheck = Number.isInteger(d.card) && ws.cards.includes(d.card) ? [d.card] : ws.cards;
+      const win = toCheck.find((cn) => winsCard(CARDS[cn - 1], set));
+      if (win) {
+        const key = walletKey(ws);
+        addBalance(key, roundPrize, "win");
         finishRound({
-          card: ws.cardNo,
+          card: win,
           name: ws.tgName || "Player",
           prize: roundPrize,
-          id: ws.tgId || walletKey(ws),
+          id: ws.tgId || key,
+          key: key,
         });
       } else {
         sendTo(ws, { type: "invalid" });
