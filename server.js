@@ -216,6 +216,18 @@ function countLines(card, marked) {
   return lines;
 }
 
+// The 4 corner squares are all called or marked
+function cornersOk(card, marked) {
+  const ok = (c, r) => card[c][r] === 0 || marked.has(card[c][r]);
+  return ok(0, 0) && ok(0, 4) && ok(4, 0) && ok(4, 4);
+}
+
+// A card wins with 2 lines, OR the 4 corners plus at least 1 line
+function winsCard(card, marked) {
+  const lines = countLines(card, marked);
+  return lines >= LINES_TO_WIN || (cornersOk(card, marked) && lines >= 1);
+}
+
 function walletKey(ws) {
   return ws.tgId || "anon" + ws.wid;
 }
@@ -367,14 +379,15 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.
+Message the host and ask for demo Birr.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 your money is ready  and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 your real money ready can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -575,7 +588,7 @@ function callNext() {
   if (pool.length === 0) return finishRound(null);
   const i = Math.floor(Math.random() * pool.length);
   called.push(pool.splice(i, 1)[0]);
-  // a manual player who had 2 lines and did not press BINGO before this call loses that chance
+  // a manual player who had a win pattern and did not press BINGO before this call loses that chance
   wss.clients.forEach((c) => {
     if (c.reachedAt !== undefined && called.length > c.reachedAt) c.locked = true;
   });
@@ -674,7 +687,7 @@ wss.on("connection", (ws) => {
   ws.cardNo = 0;
   ws.manual = false; // true when this player marks numbers by hand
   ws.marks = [];
-  ws.reachedAt = undefined; // called-count when the player first had 2 lines (manual mode)
+  ws.reachedAt = undefined; // called-count when the player first had a win pattern (manual mode)
   ws.locked = false; // true once the chance has passed this round
   ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
@@ -703,9 +716,10 @@ wss.on("connection", (ws) => {
       ws.manual = !d.auto;
       ws.marks = Array.isArray(d.marks) ? d.marks.map(Number) : [];
       if (ws.manual && state === "playing" && ws.cardNo && ws.reachedAt === undefined) {
-        const mine = new Set(CARDS[ws.cardNo - 1].flat());
+        const card = CARDS[ws.cardNo - 1];
+        const mine = new Set(card.flat());
         const marked = new Set(ws.marks.filter((n) => called.includes(n) && mine.has(n)));
-        if (countLines(CARDS[ws.cardNo - 1], marked) >= LINES_TO_WIN) {
+        if (winsCard(card, marked)) {
           ws.reachedAt = called.length;
         }
       }
@@ -757,7 +771,7 @@ wss.on("connection", (ws) => {
       const marked = new Set(
         src.filter((n) => called.includes(n) && mine.has(n))
       );
-      if (countLines(card, marked) >= LINES_TO_WIN) {
+      if (winsCard(card, marked)) {
         addBalance(walletKey(ws), roundPrize, "win");
         finishRound({
           card: ws.cardNo,
