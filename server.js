@@ -130,20 +130,43 @@ async function loadDb() {
   );
 }
 
+// Writes one history line for a player
+function histCmd(key, d, b, w) {
+  const entry = JSON.stringify({ t: Date.now(), d: d, b: b, w: w });
+  return ["LPUSH", "hist:" + key, entry];
+}
+
 // Changes a balance, saves it and writes a history line
 function addBalance(key, delta, why, batch) {
   const cur = wallets[key] === undefined ? START_BALANCE : wallets[key];
   const next = Math.max(0, Math.min(MAX_BALANCE, cur + delta));
   wallets[key] = next;
   if (String(key).startsWith("anon")) return next;
-  const entry = JSON.stringify({ t: Date.now(), d: next - cur, b: next, w: why });
   const cmds = [
     ["HSET", "wallets", String(key), String(next)],
-    ["LPUSH", "hist:" + key, entry],
+    histCmd(key, next - cur, next, why),
   ];
   if (batch) cmds.forEach((c) => batch.push(c));
   else save(cmds);
   return next;
+}
+
+// Host only: last hour of activity for one player
+async function historyFor(id) {
+  const name = names[id] || "Player";
+  if (!dbOk) return { type: "history", id, name, rows: [], note: "Database not connected." };
+  const res = await dbPipe([["LRANGE", "hist:" + id, "0", "199"]]);
+  const cutoff = Date.now() - 60 * 60 * 1000;
+  const rows = ((res && res[0] && res[0].result) || [])
+    .map((s) => {
+      try {
+        return JSON.parse(s);
+      } catch (e) {
+        return null;
+      }
+    })
+    .filter((e) => e && e.t >= cutoff);
+  return { type: "history", id, name, rows };
 }
 
 function rng(seed) {
@@ -255,6 +278,15 @@ function askRegister(chatId, name) {
   );
 }
 
+const LABELS = {
+  entry: "Game entry",
+  win: "Won the round",
+  lost: "Lost the round",
+  refund: "Refund",
+  host: "Added by host",
+  bonus: "Welcome bonus",
+};
+
 async function handleUpdate(u) {
   const m = u && u.message;
   if (!m || !m.from || !m.chat || m.chat.type !== "private") return;
@@ -313,13 +345,6 @@ async function handleUpdate(u) {
       const res = await dbPipe([["LRANGE", "hist:" + id, "0", "4"]]);
       const rows = (res && res[0] && res[0].result) || [];
       if (rows.length) {
-        const labels = {
-          entry: "Game entry",
-          win: "Won",
-          refund: "Refund",
-          host: "Added by host",
-          bonus: "Welcome bonus",
-        };
         const lines = rows
           .map((s) => {
             try {
@@ -328,7 +353,7 @@ async function handleUpdate(u) {
                 .toISOString()
                 .slice(5, 16)
                 .replace("T", " ");
-              return when + "  " + (e.d > 0 ? "+" : "") + e.d + " Birr  " + (labels[e.w] || e.w);
+              return when + "  " + (e.d > 0 ? "+" : "") + e.d + " Birr  " + (LABELS[e.w] || e.w);
             } catch (err) {
               return "";
             }
@@ -337,19 +362,19 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only,  real money.)" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
   }
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵  account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host \nMessage the host and ask for demo Birr.",
+      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Demo Birr is ready real money and .\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is real money and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -518,6 +543,10 @@ function finishRound(w) {
     ],
   ];
   if (w) {
+    // every other player in this round gets a "Lost" line in their history
+    roundKeys.forEach((k) => {
+      if (k !== w.id) cmds.push(histCmd(k, 0, wallets[k] || 0, "lost"));
+    });
     houseTotal += roundHouse;
     cmds.push(["HINCRBY", "stats", "house", String(roundHouse)]);
   }
@@ -637,7 +666,7 @@ wss.on("connection", (ws) => {
   ws.cardNo = 0;
   ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
-  ws.on("message", (m) => {
+  ws.on("message", async (m) => {
     let d;
     try {
       d = JSON.parse(m);
@@ -646,6 +675,17 @@ wss.on("connection", (ws) => {
     }
     if (d.type === "auth") return handleAuth(ws, d.initData);
     if (!ws.authed) return;
+    if (d.type === "history") {
+      // only the host can see another player's history
+      if (!ws.tgId || !ADMINS.has(ws.tgId)) {
+        sendTo(ws, { type: "notadmin" });
+        return;
+      }
+      const id = String(d.id || "").trim();
+      if (!/^\d{1,20}$/.test(id)) return;
+      sendTo(ws, await historyFor(id));
+      return;
+    }
     if (d.type === "deposit") {
       // only the host can add (or remove) demo Birr
       if (!ws.tgId || !ADMINS.has(ws.tgId)) {
@@ -694,7 +734,7 @@ wss.on("connection", (ws) => {
           card: ws.cardNo,
           name: ws.tgName || "Player",
           prize: roundPrize,
-          id: ws.tgId || "",
+          id: ws.tgId || walletKey(ws),
         });
       } else {
         sendTo(ws, { type: "invalid" });
