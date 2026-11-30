@@ -374,7 +374,7 @@ async function handleUpdate(u) {
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Demo Birr is real money and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 your money is ready  and can be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
@@ -565,6 +565,9 @@ function backToLobby() {
   Object.keys(owners).forEach((k) => delete owners[k]);
   wss.clients.forEach((c) => {
     c.cardNo = 0;
+    c.marks = [];
+    c.reachedAt = undefined;
+    c.locked = false;
   });
 }
 
@@ -572,6 +575,10 @@ function callNext() {
   if (pool.length === 0) return finishRound(null);
   const i = Math.floor(Math.random() * pool.length);
   called.push(pool.splice(i, 1)[0]);
+  // a manual player who had 2 lines and did not press BINGO before this call loses that chance
+  wss.clients.forEach((c) => {
+    if (c.reachedAt !== undefined && called.length > c.reachedAt) c.locked = true;
+  });
 }
 
 function broadcast() {
@@ -625,6 +632,7 @@ function broadcast() {
         card: c.cardNo ? CARDS[c.cardNo - 1] : null,
         myCard: c.cardNo,
         inGame: c.cardNo > 0,
+        locked: !!c.locked,
         balance: balanceOf(c),
         stake: STAKE,
         prize: prizeNow,
@@ -664,6 +672,10 @@ setInterval(() => {
 wss.on("connection", (ws) => {
   ws.wid = nextId++;
   ws.cardNo = 0;
+  ws.manual = false; // true when this player marks numbers by hand
+  ws.marks = [];
+  ws.reachedAt = undefined; // called-count when the player first had 2 lines (manual mode)
+  ws.locked = false; // true once the chance has passed this round
   ws.authed = !BOT_TOKEN;
   ws.on("close", () => release(ws));
   ws.on("message", async (m) => {
@@ -684,6 +696,19 @@ wss.on("connection", (ws) => {
       const id = String(d.id || "").trim();
       if (!/^\d{1,20}$/.test(id)) return;
       sendTo(ws, await historyFor(id));
+      return;
+    }
+    if (d.type === "mark") {
+      // manual mode: the client tells us which numbers the player has marked
+      ws.manual = !d.auto;
+      ws.marks = Array.isArray(d.marks) ? d.marks.map(Number) : [];
+      if (ws.manual && state === "playing" && ws.cardNo && ws.reachedAt === undefined) {
+        const mine = new Set(CARDS[ws.cardNo - 1].flat());
+        const marked = new Set(ws.marks.filter((n) => called.includes(n) && mine.has(n)));
+        if (countLines(CARDS[ws.cardNo - 1], marked) >= LINES_TO_WIN) {
+          ws.reachedAt = called.length;
+        }
+      }
       return;
     }
     if (d.type === "deposit") {
@@ -722,6 +747,10 @@ wss.on("connection", (ws) => {
       ws.cardNo = n;
       broadcast();
     } else if (d.type === "bingo" && state === "playing" && ws.cardNo) {
+      if (ws.manual && ws.locked) {
+        sendTo(ws, { type: "missed" });
+        return;
+      }
       const card = CARDS[ws.cardNo - 1];
       const mine = new Set(card.flat());
       const src = Array.isArray(d.marks) ? d.marks : called;
