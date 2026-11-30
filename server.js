@@ -410,9 +410,7 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 account 
-      tele bir 0962458881 (Abrham) 
-      CBE 1000304541378 Birr  is added to your account by the host.
+      "💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host.
 Message the host and ask for demo Birr..\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
