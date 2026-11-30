@@ -362,7 +362,7 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr
   }
   if (cmd === "/deposit") {
     return say(
