@@ -337,19 +337,19 @@ async function handleUpdate(u) {
         if (lines.length) extra = "\n\nLast activity (Ethiopia time):\n" + lines.join("\n");
       }
     }
-    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only, not real money.)" + extra);
+    return say(chatId, "💰 Your demo balance: " + b + " Birr\n(Demo Birr only,  real money.)" + extra);
   }
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 Demo Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
+      "💵  account tele 0962458881 CBE 1000304541378 Birr is added to your account by the host.\nMessage the host and ask for demo Birr.",
       hostMarkup()
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Demo Birr is not real money and can't be withdrawn.\nIf you want to ask the host about your demo Birr, tap below.",
+      "🏧 Demo Birr is ready real money and .\nIf you want to ask the host about your demo Birr, tap below.",
       hostMarkup()
     );
   }
