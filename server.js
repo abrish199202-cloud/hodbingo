@@ -18,6 +18,9 @@ const ALLOWED = new Set(idList(process.env.ALLOWED_IDS));
 const ADMINS = new Set(idList(process.env.ADMIN_IDS));
 const INVITE_ONLY = process.env.ACCESS_MODE === "invite";
 const WELCOME_BIRR = Math.max(0, Math.floor(Number(process.env.WELCOME_BIRR || 0)) || 0);
+const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "")
+  ? process.env.HOST_USERNAME
+  : "";
 const PUBLIC_URL = (
   process.env.PUBLIC_URL ||
   process.env.RENDER_EXTERNAL_URL ||
@@ -270,15 +273,6 @@ function playerCount() {
   return lobbyPlayers().length;
 }
 
-// Is the host online right now (connected to the game)?
-function hostOnline() {
-  let on = false;
-  wss.clients.forEach((c) => {
-    if (c.authed && c.tgId && ADMINS.has(c.tgId)) on = true;
-  });
-  return on;
-}
-
 // ---------- Telegram bot chat (registration and menu commands) ----------
 async function tg(method, body) {
   try {
@@ -308,10 +302,18 @@ const playMarkup = () => ({
   inline_keyboard: [[{ text: "🎮 Start Game", web_app: { url: PUBLIC_URL } }]],
 });
 
-// Contact host button: when pressed, the bot sends the host a message by itself
+// Host contact: the button sends the host a message by itself,
+// and the bot also shows the host username so players can open the chat
+const hostLine = HOST_USERNAME ? "\n\nNeed help? Contact: @" + HOST_USERNAME : "";
+
 const hostMarkup = (kind) => ({
   inline_keyboard: [[{ text: "📩 Contact host", callback_data: kind }]],
 });
+
+const hostChatMarkup = () =>
+  HOST_USERNAME
+    ? { inline_keyboard: [[{ text: "💬 Open host chat", url: "https://t.me/" + HOST_USERNAME }]] }
+    : undefined;
 
 const contactMarkup = {
   keyboard: [[{ text: "✅ Share Contact to Register", request_contact: true }]],
@@ -348,7 +350,11 @@ async function handleCallback(q) {
   });
   await notifyHost({ from: q.from }, kind);
   if (q.message && q.message.chat) {
-    await say(q.message.chat.id, "✅ Your message was sent to the host. Please wait for a reply.");
+    await say(
+      q.message.chat.id,
+      "✅ Your message was sent to the host. Please wait for a reply." + hostLine,
+      hostChatMarkup()
+    );
   }
 }
 
@@ -442,14 +448,14 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 Tap the button below to send your deposit request to the host.",
+      "💵 Tap the button below to send your deposit request to the host." + hostLine,
       hostMarkup("dep")
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
     return say(
       chatId,
-      "🏧 Tap the button below to message the host about your demo Birr.",
+      "🏧 Tap the button below to message the host about your demo Birr." + hostLine,
       hostMarkup("wd")
     );
   }
