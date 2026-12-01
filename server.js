@@ -21,6 +21,8 @@ const WELCOME_BIRR = Math.max(0, Math.floor(Number(process.env.WELCOME_BIRR || 0
 const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "")
   ? process.env.HOST_USERNAME
   : "";
+// Payment details shown to players on /deposit. Set in Render, never in the code.
+const DEPOSIT_INFO = process.env.DEPOSIT_INFO || "Ask the host for the payment details.";
 const PUBLIC_URL = (
   process.env.PUBLIC_URL ||
   process.env.RENDER_EXTERNAL_URL ||
@@ -43,6 +45,7 @@ const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
 const MAX_CARDS_PER_PLAYER = 5;
+const MIN_WITHDRAW = 100;
 
 // DEMO BIRR ONLY: not real money
 const STAKE = 10; // per card
@@ -273,7 +276,16 @@ function playerCount() {
   return lobbyPlayers().length;
 }
 
-// ---------- Telegram bot chat (registration and menu commands) ----------
+// Is the host connected to the game right now?
+function hostOnline() {
+  let on = false;
+  wss.clients.forEach((c) => {
+    if (c.authed && c.tgId && ADMINS.has(c.tgId)) on = true;
+  });
+  return on;
+}
+
+// ---------- Telegram bot chat ----------
 async function tg(method, body) {
   try {
     const r = await fetch(
@@ -302,10 +314,9 @@ const playMarkup = () => ({
   inline_keyboard: [[{ text: "🎮 Start Game", web_app: { url: PUBLIC_URL } }]],
 });
 
-// Host contact: the button sends the host a message by itself,
-// and the bot also shows the host username so players can open the chat
 const hostLine = HOST_USERNAME ? "\n\nNeed help? Contact: @" + HOST_USERNAME : "";
 
+// Contact host button: the bot messages the host by itself
 const hostMarkup = (kind) => ({
   inline_keyboard: [[{ text: "📩 Contact host", callback_data: kind }]],
 });
@@ -329,16 +340,16 @@ function askRegister(chatId, name) {
   );
 }
 
-// Sends the host a short message with the player's name and IDasync function notifyHost(m, kind) {
-  async function notifyHost(m, kind) {
+// Sends the host a short message with the player's name, ID and balance
+async function notifyHost(from, kind) {
   if (!BOT_TOKEN) return;
-  const u = m.from;
-  const who = (u.first_name || "Player") + (u.last_name ? " " + u.last_name : "");
-  const uname = u.username ? " (@" + u.username + ")" : "";
-  const bal = wallets[String(u.id)] === undefined ? START_BALANCE : wallets[String(u.id)];
+  const who = (from.first_name || "Player") + (from.last_name ? " " + from.last_name : "");
+  const uname = from.username ? " (@" + from.username + ")" : "";
+  const id = String(from.id);
+  const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
   const text =
     who + uname + "\n" +
-    "ID: " + u.id + "\n" +
+    "ID: " + id + "\n" +
     "Balance: " + bal + " Birr\n" +
     "Asks to " + kind + " demo Birr.";
   for (const hid of Array.from(ADMINS)) {
@@ -346,7 +357,16 @@ function askRegister(chatId, name) {
   }
 }
 
-
+// Forwards a typed message (for example a withdrawal account) to the host
+async function forwardToHost(from, text) {
+  if (!BOT_TOKEN) return;
+  const who = (from.first_name || "Player") + (from.last_name ? " " + from.last_name : "");
+  const uname = from.username ? " (@" + from.username + ")" : "";
+  const msg = "✉️ Message from " + who + uname + "\nID: " + from.id + "\n\n" + text;
+  for (const hid of Array.from(ADMINS)) {
+    await say(hid, msg);
+  }
+}
 
 async function handleCallback(q) {
   if (!q || !q.from) return;
@@ -355,11 +375,12 @@ async function handleCallback(q) {
     callback_query_id: q.id,
     text: "✅ Message sent to the host",
   });
-  await notifyHost({ from: q.from }, kind);
+  await notifyHost(q.from, kind);
   if (q.message && q.message.chat) {
     await say(
       q.message.chat.id,
-      "✅ Your message was sent to the host. Please wait for a reply." + hostLine,
+      "✅ Your message was sent to the host. Please wait for a reply.\nIf you want, type your account details here and they will be sent to the host." +
+        hostLine,
       hostChatMarkup()
     );
   }
@@ -415,7 +436,8 @@ async function handleUpdate(u) {
     return;
   }
 
-  const cmd = (m.text || "").trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+  const text = (m.text || "").trim();
+  const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
 
   if (cmd === "/start") {
     if (!registered[id]) return askRegister(chatId, name);
@@ -455,16 +477,28 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 💵 account tele 0962458881 (Abrham)  CBE 1000304541378 Birr is added to your account by the host." + hostLine,
+      "💵 " + DEPOSIT_INFO + "\n\nAfter you pay, the host adds demo Birr to your account." + hostLine,
       hostMarkup("dep")
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
+    const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
+    if (bal < MIN_WITHDRAW) {
+      return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.");
+    }
     return say(
       chatId,
-      "🏧 send your withdraw account below to message the host about your demo Birr." + hostLine,
+      "🏧 If you want to withdraw, press Contact host below. Then type your account details here, and they will be sent to the host." +
+        hostLine,
       hostMarkup("wd")
     );
+  }
+  if (cmd === "/play") return;
+
+  // any other typed message from a registered player goes to the host
+  if (text && !text.startsWith("/")) {
+    await forwardToHost(m.from, text);
+    return say(chatId, "✅ Your message was sent to the host.");
   }
   return say(chatId, "Please choose a command from the Menu, or tap /play to start.");
 }
@@ -566,6 +600,11 @@ function handleAuth(ws, initData) {
 }
 
 function startRound() {
+  // the round starts only while the host is online
+  if (!hostOnline()) {
+    countdown = LOBBY_SECONDS;
+    return;
+  }
   // players who cannot pay for all their cards lose their cards
   const payers = [];
   lobbyPlayers().forEach((p) => {
@@ -705,6 +744,7 @@ function broadcast() {
     roster = roster.slice(0, 300);
   }
 
+  const host = hostOnline();
   wss.clients.forEach((c) => {
     if (c.readyState !== 1 || !c.authed) return;
     const isAdmin = !!c.tgId && ADMINS.has(c.tgId);
@@ -717,7 +757,7 @@ function broadcast() {
         called,
         players: playerCount(),
         taken,
-        hostOnline: true,
+        hostOnline: host,
         winner: winner ? "Card " + winner.card : null,
         winnerName: winner ? winner.name : "",
         winnerPrize: winner ? winner.prize : 0,
@@ -743,7 +783,7 @@ function broadcast() {
 
 setInterval(() => {
   if (state === "lobby") {
-    if (playerCount() >= MIN_PLAYERS) {
+    if (playerCount() >= MIN_PLAYERS && hostOnline()) {
       countdown--;
       if (countdown <= 0) startRound();
     } else {
