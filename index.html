@@ -33,7 +33,8 @@ input{-webkit-user-select:text;user-select:text}
 #histbox button{background:#374151;color:#fff;border:0;border-radius:8px;padding:2px 8px;font-size:12px}
 .dep{display:flex;gap:6px}
 .dep input{flex:1;min-width:0;padding:8px;border-radius:10px;border:1px solid #374151;background:#111827;color:#fff;font-size:14px}
-.dep button{padding:8px 14px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
+.dep button{padding:8px 10px;border:0;border-radius:10px;background:#3b82f6;color:#fff;font-size:13px;font-weight:bold;white-space:nowrap}
+.dep button.out{background:#dc2626}
 .tb{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 #mode2{padding:8px 12px;border:0;border-radius:16px;background:#374151;color:#fff;font-size:12px;white-space:nowrap}
 #pickinfo{flex:1;text-align:center;font-size:14px;font-weight:bold;color:#facc15}
@@ -112,7 +113,8 @@ input{-webkit-user-select:text;user-select:text}
     <div class="dep">
       <input id="tid" type="text" inputmode="numeric" placeholder="Player ID">
       <input id="amt" type="number" inputmode="numeric" placeholder="Birr">
-      <button onclick="addBirr()">Add</button>
+      <button onclick="addBirr(1)">Add</button>
+      <button class="out" onclick="addBirr(-1)">Take out</button>
     </div>
   </div>
   <div id="hint"></div>
@@ -165,12 +167,13 @@ function showBlock(t){
   document.getElementById("blocktext").textContent = t;
   document.getElementById("blockbox").style.display = "flex";
 }
-function addBirr(){
+// sign: 1 = add Birr, -1 = take Birr out. The amount is always typed as a positive number.
+function addBirr(sign){
   const id = document.getElementById("tid").value.trim();
-  const amt = Math.trunc(Number(document.getElementById("amt").value));
+  const amt = Math.abs(Math.trunc(Number(document.getElementById("amt").value)));
   if (!id) { warn("Tap a player or type the player ID."); return; }
   if (!amt) { warn("Type an amount in Birr."); return; }
-  send({ type: "deposit", target: id, amount: amt });
+  send({ type: "deposit", target: id, amount: sign * amt });
   document.getElementById("amt").value = "";
 }
 function closeHist(){ document.getElementById("histbox").style.display = "none"; }
