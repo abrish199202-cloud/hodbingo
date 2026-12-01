@@ -21,8 +21,11 @@ const WELCOME_BIRR = Math.max(0, Math.floor(Number(process.env.WELCOME_BIRR || 0
 const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "")
   ? process.env.HOST_USERNAME
   : "";
-// Payment details shown to players on /deposit. Set in Render, never in the code.
-const DEPOSIT_INFO = process.env.DEPOSIT_INFO || "Ask the host for the payment details.";
+// Bank details shown to players. Set in Render, never in the code.
+const CBE_NAME = process.env.CBE_NAME || "Account name";
+const CBE_ACCOUNT = process.env.CBE_ACCOUNT || "Ask the host";
+const TELE_NAME = process.env.TELE_NAME || "Account name";
+const TELE_ACCOUNT = process.env.TELE_ACCOUNT || "Ask the host";
 const PUBLIC_URL = (
   process.env.PUBLIC_URL ||
   process.env.RENDER_EXTERNAL_URL ||
@@ -316,21 +319,22 @@ const playMarkup = () => ({
 
 const hostLine = HOST_USERNAME ? "\n\nNeed help? Contact: @" + HOST_USERNAME : "";
 
-// Contact host button: the bot messages the host by itself
-const hostMarkup = (kind) => ({
-  inline_keyboard: [[{ text: "📩 Contact host", callback_data: kind }]],
-});
-
-const hostChatMarkup = () =>
-  HOST_USERNAME
-    ? { inline_keyboard: [[{ text: "💬 Open host chat", url: "https://t.me/" + HOST_USERNAME }]] }
-    : undefined;
-
 const contactMarkup = {
   keyboard: [[{ text: "✅ Share Contact to Register", request_contact: true }]],
   resize_keyboard: true,
   one_time_keyboard: true,
 };
+
+// Bank choice buttons. prefix is "dep" (deposit) or "wd" (withdraw).
+const bankMarkup = (prefix) => ({
+  inline_keyboard: [
+    [
+      { text: "🏦 CBE (ሲቢኢ)", callback_data: prefix + "_cbe" },
+      { text: "📞 TeleBirr (ቴሌብር)", callback_data: prefix + "_tele" },
+    ],
+    [{ text: "❌ መሰረዝ", callback_data: "cancel" }],
+  ],
+});
 
 function askRegister(chatId, name) {
   return say(
@@ -357,33 +361,92 @@ async function notifyHost(from, kind) {
   }
 }
 
-// Forwards a typed message (for example a withdrawal account) to the host
-async function forwardToHost(from, text) {
+// Forwards a typed message or pasted SMS to the host, with the bank if the player chose one
+async function forwardToHost(from, text, bank) {
   if (!BOT_TOKEN) return;
   const who = (from.first_name || "Player") + (from.last_name ? " " + from.last_name : "");
   const uname = from.username ? " (@" + from.username + ")" : "";
-  const msg = "✉️ Message from " + who + uname + "\nID: " + from.id + "\n\n" + text;
+  const label = bank ? " [deposit via " + bank + "]" : "";
+  const msg = "✉️ Message from " + who + uname + label + "\nID: " + from.id + "\n\n" + text;
   for (const hid of Array.from(ADMINS)) {
     await say(hid, msg);
   }
 }
 
-// ---------- Withdrawal flow: account, then amount, then host notification ----------
-const wdState = {}; // telegram id -> { step, account }
+// ---------- Deposit flow: choose bank, see account info, send SMS or receipt ----------
+const depState = {}; // telegram id -> "CBE" or "TeleBirr"
 
-function startWithdraw(chatId, id) {
-  const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
-  if (bal < MIN_WITHDRAW) {
-    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.");
-  }
-  wdState[id] = { step: "account" };
-  return say(
-    chatId,
-    "🏧 Withdrawal/ወጭ\nPlease type your account details (bank or Telebirr number and name):\nገቢ እንዲደረግበት የፈለጉትን አካውንት ያስገቡ (ባንክ ወይም ቴሌብር )"
+function depositText(bank) {
+  const isCbe = bank === "CBE";
+  const name = isCbe ? CBE_NAME : TELE_NAME;
+  const acc = isCbe ? CBE_ACCOUNT : TELE_ACCOUNT;
+  const title = isCbe ? "CBE (ሲቢኢ) አካውንት" : "TeleBirr (ቴሌብር) አካውንት";
+  return (
+    "🏦 የባንክ መረጃ\n\n" +
+    title + "\n" +
+    name + " - " + acc + "\n\n" +
+    "መመሪያ\n" +
+    "1. ከላይ ባለው አካውንት ገንዘቡን ያስገቡ።\n" +
+    "2. ብሩን ስትልኩ ከባንኩ የሚደርስዎትን ሙሉ የአጭር የጽሁፍ መልእክት (SMS) ኮፒ ያድርጉ።\n" +
+    "3. አሁን ከታች ባለው የቴሌግራም መላኪያ ላይ ፔስት (paste) በማድረግ ይላኩልኝ።\n\n" +
+    "እባክዎን የደረሰዎትን ሙሉ SMS መልእክት ይላኩ!\n" +
+    "ማቆም ከፈለጉ /cancel ብለው ይላኩ።" +
+    hostLine
   );
 }
 
-async function notifyWithdraw(from, amt, account, bal) {
+function showDepositMenu(chatId) {
+  return say(chatId, "እባክዎን ተመራጭ የመላኪያ መንገድ (ባንክ) ይምረጡ:", bankMarkup("dep"));
+}
+
+function showDepositInfo(chatId, id, bank) {
+  depState[id] = bank;
+  return say(chatId, depositText(bank));
+}
+
+// ---------- Withdrawal flow: choose bank, account, amount, then host notification ----------
+const wdState = {}; // telegram id -> { step, bank, account }
+
+function accountRule(bank) {
+  if (bank === "CBE") {
+    return (
+      "CBE አካውንት 13 ቁጥር ሲሆን በ1000 ይጀምራል።\n" +
+      "CBE accounts are 13 digits, starting with 1000."
+    );
+  }
+  return (
+    "TeleBirr ስልክ ቁጥር 10 ቁጥር ሲሆን በ09 ይጀምራል።\n" +
+    "TeleBirr numbers are 10 digits, starting with 09."
+  );
+}
+
+// Checks the account format for the chosen bank
+function validAccount(bank, s) {
+  if (bank === "CBE") return /^1000\d{9}$/.test(s);
+  return /^09\d{8}$/.test(s);
+}
+
+function showWithdrawMenu(chatId, id) {
+  const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
+  if (bal < MIN_WITHDRAW) {
+    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ100 ብር በታች ነው።");
+  }
+  return say(chatId, "🏧 ገንዘብ ለማውጣት ባንክ ይምረጡ:\nSelect the bank for your withdrawal:", bankMarkup("wd"));
+}
+
+function startWithdraw(chatId, id, bank) {
+  const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
+  if (bal < MIN_WITHDRAW) {
+    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ100 ብር በታች ነው።");
+  }
+  wdState[id] = { step: "account", bank: bank };
+  return say(
+    chatId,
+    "🏧 " + bank + " አካውንትዎን ያስገቡ:\n" + accountRule(bank)
+  );
+}
+
+async function notifyWithdraw(from, amt, bank, account, bal) {
   const who = (from.first_name || "Player") + (from.last_name ? " " + from.last_name : "");
   const uname = from.username ? " (@" + from.username + ")" : "";
   const msg =
@@ -392,6 +455,7 @@ async function notifyWithdraw(from, amt, account, bal) {
     "ID: " + from.id + "\n" +
     "Balance: " + bal + " Birr\n" +
     "Requested: " + amt + " Birr\n" +
+    "Bank: " + bank + "\n" +
     "Account: " + account;
   for (const hid of Array.from(ADMINS)) {
     await say(hid, msg);
@@ -403,13 +467,20 @@ async function handleCallback(q) {
   const chatId = q.message.chat.id;
   const id = String(q.from.id);
   await tg("answerCallbackQuery", { callback_query_id: q.id });
-  if (q.data === "wd") return startWithdraw(chatId, id);
-  await notifyHost(q.from, "deposit");
-  return say(
-    chatId,
-    "✅ Your message was sent to the host. Please wait for a reply." + hostLine,
-    hostChatMarkup()
-  );
+  if (!registered[id]) return askRegister(chatId, q.from.first_name || "Player");
+  const d = q.data || "";
+  if (d === "cancel") {
+    delete wdState[id];
+    delete depState[id];
+    return say(chatId, "❌ ተሰርዟል / Cancelled. Tap /play to start.");
+  }
+  if (d === "dep" || d === "dep_menu") return showDepositMenu(chatId);
+  if (d === "dep_cbe") return showDepositInfo(chatId, id, "CBE");
+  if (d === "dep_tele") return showDepositInfo(chatId, id, "TeleBirr");
+  if (d === "wd" || d === "wd_menu") return showWithdrawMenu(chatId, id);
+  if (d === "wd_cbe") return startWithdraw(chatId, id, "CBE");
+  if (d === "wd_tele") return startWithdraw(chatId, id, "TeleBirr");
+  return showDepositMenu(chatId);
 }
 
 const LABELS = {
@@ -471,9 +542,15 @@ async function handleUpdate(u) {
   }
   if (!registered[id]) return askRegister(chatId, name);
 
-  // a typed command cancels any unfinished withdrawal step
-  if (text.startsWith("/")) delete wdState[id];
+  // a typed command cancels any unfinished deposit or withdrawal step
+  if (text.startsWith("/")) {
+    delete wdState[id];
+    delete depState[id];
+  }
 
+  if (cmd === "/cancel") {
+    return say(chatId, "❌ ተሰርዟል / Cancelled. Tap /play to start.");
+  }
   if (cmd === "/play") {
     return say(chatId, "Tap below to play:", playMarkup());
   }
@@ -504,16 +581,10 @@ async function handleUpdate(u) {
     return say(chatId, "💰 Your demo balance: " + b + " Birr" + extra);
   }
   if (cmd === "/deposit") {
-    return say(
-      chatId,
-      "💵 " + DEPOSIT_INFO + "\n\nAfter you pay, the host adds demo Birr to your account." +
-        "\n\nገቢ ያረጉበትን ደረሰኝ ፎቶ ይላኩልን ወይም አጭር ፁሑፍ\nገቢ ካረጉ በሗላ ወደ አካውንትዎ  ገቢ ይደረጋል ::" +
-        hostLine,
-      hostMarkup("dep")
-    );
+    return showDepositMenu(chatId);
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
-    return startWithdraw(chatId, id);
+    return showWithdrawMenu(chatId, id);
   }
 
   // answers to the withdrawal steps (account, then amount)
@@ -521,7 +592,14 @@ async function handleUpdate(u) {
     const st = wdState[id];
     const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
     if (st.step === "account") {
-      st.account = text;
+      const acc = text.replace(/\s+/g, "");
+      if (!validAccount(st.bank, acc)) {
+        return say(
+          chatId,
+          "❌ ይህ አካውንት የለም (This account doesn't exist).\n" + accountRule(st.bank)
+        );
+      }
+      st.account = acc;
       st.step = "amount";
       return say(
         chatId,
@@ -532,26 +610,28 @@ async function handleUpdate(u) {
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW || amt > bal) {
       return say(chatId, "Please type a number from 100 up to your balance (" + bal + ").\nበቂ መጠን የለም");
     }
+    const bank = st.bank;
+    const account = st.account;
     delete wdState[id];
-    await notifyWithdraw(m.from, amt, st.account, bal);
+    await notifyWithdraw(m.from, amt, bank, account, bal);
     return say(chatId, "✅ Your withdrawal request was sent to the host.\nገንዘቡ ወጭ እየተደረገ ነው እባክዎ ትንሽ ይጠብቁ");
   }
 
-  if (cmd === "/play") return;
+  const bank = depState[id];
 
   // receipt photos or documents go to the host
   if (m.photo || m.document) {
     for (const hid of Array.from(ADMINS)) {
       await tg("forwardMessage", { chat_id: hid, from_chat_id: chatId, message_id: m.message_id });
-      await say(hid, "📎 Receipt from " + name + " (ID: " + id + ")");
+      await say(hid, "📎 Receipt from " + name + " (ID: " + id + ")" + (bank ? " [deposit via " + bank + "]" : ""));
     }
-    return say(chatId, "✅ Your receipt was sent to the host.");
+    return say(chatId, "✅ Your receipt was sent to the host.\nደረሰኝዎ ተልኳል።");
   }
 
-  // any other typed message from a registered player goes to the host
+  // any other typed message (for example a pasted SMS) goes to the host
   if (text && !text.startsWith("/")) {
-    await forwardToHost(m.from, text);
-    return say(chatId, "✅ Your message was sent to the host.");
+    await forwardToHost(m.from, text, bank);
+    return say(chatId, "✅ Your message was sent to the host.\nመልእክትዎ ለአስተዳዳሪው ተልኳል።");
   }
   return say(chatId, "Please choose a command from the Menu, or tap /play to start.");
 }
@@ -584,6 +664,7 @@ async function setupBot() {
       { command: "balance", description: "💰 Check Balance" },
       { command: "deposit", description: "💵 Deposit" },
       { command: "withdrawal", description: "🏧 Withdraw" },
+      { command: "cancel", description: "❌ Cancel" },
     ],
   });
   await tg("setChatMenuButton", { menu_button: { type: "commands" } });
