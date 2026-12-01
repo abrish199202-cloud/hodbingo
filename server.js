@@ -368,22 +368,48 @@ async function forwardToHost(from, text) {
   }
 }
 
-async function handleCallback(q) {
-  if (!q || !q.from) return;
-  const kind = q.data === "wd" ? "withdraw" : "deposit";
-  await tg("answerCallbackQuery", {
-    callback_query_id: q.id,
-    text: "✅ Message sent to the host",
-  });
-  await notifyHost(q.from, kind);
-  if (q.message && q.message.chat) {
-    await say(
-      q.message.chat.id,
-      "✅ Your message was sent to the host. Please wait for a reply.\nIf you want, type your account details here and they will be sent to the host." +
-        hostLine,
-      hostChatMarkup()
-    );
+// ---------- Withdrawal flow: account, then amount, then host notification ----------
+const wdState = {}; // telegram id -> { step, account }
+
+function startWithdraw(chatId, id) {
+  const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
+  if (bal < MIN_WITHDRAW) {
+    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.");
   }
+  wdState[id] = { step: "account" };
+  return say(
+    chatId,
+    "🏧 Withdrawal\nPlease type your account details (bank or Telebirr number and name):"
+  );
+}
+
+async function notifyWithdraw(from, amt, account, bal) {
+  const who = (from.first_name || "Player") + (from.last_name ? " " + from.last_name : "");
+  const uname = from.username ? " (@" + from.username + ")" : "";
+  const msg =
+    "🏧 WITHDRAW REQUEST\n" +
+    who + uname + "\n" +
+    "ID: " + from.id + "\n" +
+    "Balance: " + bal + " Birr\n" +
+    "Requested: " + amt + " Birr\n" +
+    "Account: " + account;
+  for (const hid of Array.from(ADMINS)) {
+    await say(hid, msg);
+  }
+}
+
+async function handleCallback(q) {
+  if (!q || !q.from || !q.message) return;
+  const chatId = q.message.chat.id;
+  const id = String(q.from.id);
+  await tg("answerCallbackQuery", { callback_query_id: q.id });
+  if (q.data === "wd") return startWithdraw(chatId, id);
+  await notifyHost(q.from, "deposit");
+  return say(
+    chatId,
+    "✅ Your message was sent to the host. Please wait for a reply." + hostLine,
+    hostChatMarkup()
+  );
 }
 
 const LABELS = {
@@ -445,6 +471,9 @@ async function handleUpdate(u) {
   }
   if (!registered[id]) return askRegister(chatId, name);
 
+  // a typed command cancels any unfinished withdrawal step
+  if (text.startsWith("/")) delete wdState[id];
+
   if (cmd === "/play") {
     return say(chatId, "Tap below to play:", playMarkup());
   }
@@ -477,23 +506,47 @@ async function handleUpdate(u) {
   if (cmd === "/deposit") {
     return say(
       chatId,
-      "💵 " + DEPOSIT_INFO + "\n\nAfter you pay, the host adds demo Birr to your account." + hostLine,
+      "💵 " + DEPOSIT_INFO + "\n\nAfter you pay, the host adds demo Birr to your account." +
+        "\n\nገቢ ያረጉበትን ደረሰኝ ፎቶ ይላኩልን ወይም አጭር ፁሑፍ\nገቢ ካረጉ በሗላ ወደ አካውነቴ ብሩ ገቢ ይደረጋል ::" +
+        hostLine,
       hostMarkup("dep")
     );
   }
   if (cmd === "/withdrawal" || cmd === "/withdraw") {
-    const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
-    if (bal < MIN_WITHDRAW) {
-      return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.");
-    }
-    return say(
-      chatId,
-      "🏧 If you want to withdraw, press Contact host below. Then type your account details here, and they will be sent to the host." +
-        hostLine,
-      hostMarkup("wd")
-    );
+    return startWithdraw(chatId, id);
   }
+
+  // answers to the withdrawal steps (account, then amount)
+  if (wdState[id] && text && !text.startsWith("/")) {
+    const st = wdState[id];
+    const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
+    if (st.step === "account") {
+      st.account = text;
+      st.step = "amount";
+      return say(
+        chatId,
+        "How many demo Birr do you want to withdraw? (minimum 100, your balance is " + bal + ")"
+      );
+    }
+    const amt = Math.trunc(Number(text));
+    if (!Number.isFinite(amt) || amt < MIN_WITHDRAW || amt > bal) {
+      return say(chatId, "Please type a number from 100 up to your balance (" + bal + ").");
+    }
+    delete wdState[id];
+    await notifyWithdraw(m.from, amt, st.account, bal);
+    return say(chatId, "✅ Your withdrawal request was sent to the host.");
+  }
+
   if (cmd === "/play") return;
+
+  // receipt photos or documents go to the host
+  if (m.photo || m.document) {
+    for (const hid of Array.from(ADMINS)) {
+      await tg("forwardMessage", { chat_id: hid, from_chat_id: chatId, message_id: m.message_id });
+      await say(hid, "📎 Receipt from " + name + " (ID: " + id + ")");
+    }
+    return say(chatId, "✅ Your receipt was sent to the host.");
+  }
 
   // any other typed message from a registered player goes to the host
   if (text && !text.startsWith("/")) {
