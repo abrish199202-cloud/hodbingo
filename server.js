@@ -379,7 +379,7 @@ function startWithdraw(chatId, id) {
   wdState[id] = { step: "account" };
   return say(
     chatId,
-    "🏧 Withdrawal\nPlease type your account details (bank or Telebirr number and name):"
+    "🏧 Withdrawal/ወጭ\nPlease type your account details (bank or Telebirr number and name):\nገቢ እንዲደረግበት የፈለጉትን አካውንት ያስገቡ (ባንክ ወይም ቴሌብር )"
   );
 }
 
@@ -507,7 +507,7 @@ async function handleUpdate(u) {
     return say(
       chatId,
       "💵 " + DEPOSIT_INFO + "\n\nAfter you pay, the host adds demo Birr to your account." +
-        "\n\nገቢ ያረጉበትን ደረሰኝ ፎቶ ይላኩልን ወይም አጭር ፁሑፍ\nገቢ ካረጉ በሗላ ወደ አካውነቴ ብሩ ገቢ ይደረጋል ::" +
+        "\n\nገቢ ያረጉበትን ደረሰኝ ፎቶ ይላኩልን ወይም አጭር ፁሑፍ\nገቢ ካረጉ በሗላ ወደ አካውንትዎ  ገቢ ይደረጋል ::" +
         hostLine,
       hostMarkup("dep")
     );
@@ -525,16 +525,16 @@ async function handleUpdate(u) {
       st.step = "amount";
       return say(
         chatId,
-        "How many demo Birr do you want to withdraw? (minimum 100, your balance is " + bal + ")"
+        "How many demo Birr do you want to withdraw? (minimum 100, your balance is " + bal + ")\nምን ያክል ብር ነው ወጭ ማረግ የፈለጉ (ዝቅተኛ ማውጣት የሚቻል 100 ብር , አሁን ያለው መጠን " + bal + " ነው)"
       );
     }
     const amt = Math.trunc(Number(text));
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW || amt > bal) {
-      return say(chatId, "Please type a number from 100 up to your balance (" + bal + ").");
+      return say(chatId, "Please type a number from 100 up to your balance (" + bal + ").\nበቂ መጠን የለም");
     }
     delete wdState[id];
     await notifyWithdraw(m.from, amt, st.account, bal);
-    return say(chatId, "✅ Your withdrawal request was sent to the host.");
+    return say(chatId, "✅ Your withdrawal request was sent to the host.\nገንዘቡ ወጭ እየተደረገ ነው እባክዎ ትንሽ ይጠብቁ");
   }
 
   if (cmd === "/play") return;
