@@ -335,12 +335,12 @@ const bankMarkup = (prefix) => ({
   ],
 });
 
-// Welcome shown when a new person presses /start
+// Welcome shown when a new person presses /start (exact wording)
 function welcomeText() {
   return (
-    "🎉 እንኳን ወደ ሆድ ቢንጎ በደህና መጡ!\n\n" +
-    "ሆድ ቢንጎ አዲሱ የቀጥታ የቢንጎ ጨዋታ ነው — ቀጥታ ዙሮች እና ደስታ! 🎮\n\n" +
-    "🎁 አሁኑኑ ይመዝገቡ እና " + WELCOME_BIRR + " demo Birr የእንኳን ደህና መጡ ቦነስ ያግኙ!\n\n" +
+    "🎉 እንኳን ወደ ሆድ  ቢንጎ በደህና መጡ!\n\n" +
+    "ሆድ  ቢንጎ አዲሱ የቀጥታ የቢንጎ ጨዋታ ነው — እውነተኛ ሽልማት፣ ቀጥታ ዙሮች እና ደስታ! 🎮\n\n" +
+    "🎁 አሁኑኑ ይመዝገቡ እና 10 ETB የእንኳን ደህና መጡ ቦነስ ያግኙ!\n\n" +
     "ለመጀመር ከታች ባለው ቁልፍ ስልክ ቁጥርዎን ለመላክ ይንኩ"
   );
 }
