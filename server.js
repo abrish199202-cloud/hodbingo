@@ -1009,4 +1009,72 @@ wss.on("connection", (ws) => {
       broadcast();
     } else if (d.type === "pick" && state === "lobby") {
       const n = Number(d.n);
-      if (!Number.isInteger(n) || n
+      if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
+      // tapping one of your own cards again removes it
+      if (ws.cards.includes(n)) {
+        removeCard(ws, n);
+        broadcast();
+        return;
+      }
+      if (owners[n] && owners[n] !== ws) {
+        sendTo(ws, { type: "taken" });
+        return;
+      }
+      if (ws.cards.length >= maxFor(ws)) {
+        sendTo(ws, { type: "maxcards" });
+        return;
+      }
+      if (balanceOf(ws) < (ws.cards.length + 1) * STAKE) {
+        sendTo(ws, { type: "nofunds" });
+        return;
+      }
+      owners[n] = ws;
+      ws.cards.push(n);
+      broadcast();
+    } else if (d.type === "bingo" && state === "playing" && ws.cards.length) {
+      if (ws.manual && ws.locked) {
+        sendTo(ws, { type: "missed" });
+        return;
+      }
+      const src = Array.isArray(d.marks) ? d.marks : called;
+      const set = new Set(src.filter((n) => called.includes(n)));
+      // the player can press BINGO on one card; otherwise all cards are checked
+      const toCheck = Number.isInteger(d.card) && ws.cards.includes(d.card) ? [d.card] : ws.cards;
+      const win = toCheck.find((cn) => winsCard(CARDS[cn - 1], set));
+      if (win) {
+        const key = walletKey(ws);
+        addBalance(key, roundPrize, "win");
+        finishRound({
+          card: win,
+          name: ws.tgName || "Player",
+          prize: roundPrize,
+          id: ws.tgId || key,
+          key: key,
+        });
+      } else {
+        sendTo(ws, { type: "invalid" });
+      }
+    }
+  });
+  if (ws.authed) broadcast();
+});
+
+const PORT = process.env.PORT || 3000;
+
+async function start() {
+  for (let i = 0; i < 5 && DB_ON && !dbOk; i++) {
+    await loadDb();
+    if (!dbOk) await new Promise((r) => setTimeout(r, 3000));
+  }
+  if (!DB_ON) console.log("No database set: data is lost when the server restarts.");
+  server.listen(PORT, () => {
+    console.log("HodBingo running on " + PORT);
+    setupBot();
+  });
+  if (DB_ON && !dbOk) {
+    setInterval(() => {
+      if (!dbOk) loadDb();
+    }, 60000);
+  }
+}
+start();
