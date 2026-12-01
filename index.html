@@ -354,7 +354,7 @@ function draw(s){
   if (s.state !== "playing") claimed = false;
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
-  document.getElementById("offline").style.display = (lobby && s.hostOnline === false) ? "block" : "none";
+  document.getElementById("offline").style.display = "none"; = (lobby && s.hostOnline === false) ? "block" : "none";
   document.getElementById("pl").textContent = s.players;
   const adm = document.getElementById("admin");
   adm.style.display = s.isAdmin ? "block" : "none";
