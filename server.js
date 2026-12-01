@@ -11,6 +11,7 @@ const wss = new WebSocketServer({ server });
 
 // Settings you can change in Render (Environment), not in this code
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const BOT_USERNAME = process.env.BOT_USERNAME || "HodBingoGame_bot";
 const idList = (v) =>
   (v || "").split(",").map((s) => s.trim()).filter(Boolean);
 const BLOCKED = new Set(idList(process.env.BLOCKED_IDS));
@@ -18,6 +19,8 @@ const ALLOWED = new Set(idList(process.env.ALLOWED_IDS));
 const ADMINS = new Set(idList(process.env.ADMIN_IDS));
 const INVITE_ONLY = process.env.ACCESS_MODE === "invite";
 const WELCOME_BIRR = 10; // bonus for each new player who registers
+const REF_EVERY = 5; // this many friends who register...
+const REF_REWARD = 5; // ...give the referrer this many demo Birr
 const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "")
   ? process.env.HOST_USERNAME
   : "";
@@ -58,6 +61,8 @@ const MAX_BALANCE = 100000;
 const wallets = {};
 const registered = {}; // telegram id -> true
 const names = {}; // telegram id -> first name
+const invites = {}; // telegram id -> number of friends who registered with their link
+const refPending = {}; // new player's telegram id -> referrer's telegram id (until they register)
 let houseTotal = 0;
 
 let state = "lobby";
@@ -102,6 +107,7 @@ async function loadDb() {
     ["HGETALL", "wallets"],
     ["HGETALL", "registered"],
     ["HGET", "stats", "house"],
+    ["HGETALL", "invites"],
   ]);
   if (!res || !Array.isArray(res) || !res[0] || res[0].error) {
     console.log("DB load failed");
@@ -125,6 +131,10 @@ async function loadDb() {
       const rec = JSON.parse(r[k]);
       if (rec && rec.n) names[k] = rec.n;
     } catch (e) {}
+  });
+  const inv = toObj((res[3] && res[3].result) || []);
+  Object.keys(inv).forEach((k) => {
+    invites[k] = Number(inv[k]) || 0;
   });
   houseTotal = Number(res[2] && res[2].result) || 0;
   dbOk = true;
@@ -382,6 +392,22 @@ async function forwardToHost(from, text, bank) {
   }
 }
 
+// ---------- Referral: invite friends, get a bonus every 5 registered friends ----------
+// Counts one invite for the referrer and pays the bonus when a full set of friends is reached.
+async function creditReferral(refBy, friendName) {
+  invites[refBy] = (invites[refBy] || 0) + 1;
+  const cnt = invites[refBy];
+  save([["HSET", "invites", String(refBy), String(cnt)]]);
+  let msg = "👥 " + friendName + " joined with your invite link.\nInvited so far: " + cnt + ".";
+  if (cnt % REF_EVERY === 0) {
+    addBalance(refBy, REF_REWARD, "referral");
+    msg += "\n🎁 Bonus: +" + REF_REWARD + " demo Birr!";
+  }
+  const left = REF_EVERY - (cnt % REF_EVERY);
+  msg += "\nInvites left for your next " + REF_REWARD + " Birr bonus: " + left;
+  await say(refBy, msg);
+}
+
 // ---------- Deposit flow: choose bank, see account info, send SMS or receipt ----------
 const depState = {}; // telegram id -> "CBE" or "TeleBirr"
 
@@ -501,6 +527,7 @@ const LABELS = {
   refund: "Refund",
   host: "Added by host",
   bonus: "Welcome bonus",
+  referral: "Referral bonus",
 };
 
 async function handleUpdate(u) {
@@ -518,6 +545,7 @@ async function handleUpdate(u) {
     if (m.contact.user_id && String(m.contact.user_id) === id) {
       const first = !registered[id];
       registered[id] = true;
+      let bonus = "";
       if (first) {
         save([
           [
@@ -527,11 +555,16 @@ async function handleUpdate(u) {
             JSON.stringify({ n: name, p: m.contact.phone_number, t: Date.now() }),
           ],
         ]);
-      }
-      let bonus = "";
-      if (first && WELCOME_BIRR > 0) {
-        addBalance(id, WELCOME_BIRR, "bonus");
-        bonus = " You've been credited with " + WELCOME_BIRR + " demo Birr.";
+        if (WELCOME_BIRR > 0) {
+          addBalance(id, WELCOME_BIRR, "bonus");
+          bonus = " You've been credited with " + WELCOME_BIRR + " demo Birr.";
+        }
+        // this new player came from someone's invite link: count it for the referrer
+        const refBy = refPending[id];
+        delete refPending[id];
+        if (refBy && refBy !== id && registered[refBy]) {
+          await creditReferral(refBy, name);
+        }
       }
       await say(
         chatId,
@@ -545,9 +578,16 @@ async function handleUpdate(u) {
   }
 
   const text = (m.text || "").trim();
-  const cmd = text.split(/\s+/)[0].split("@")[0].toLowerCase();
+  const parts = text.split(/\s+/);
+  const cmd = parts[0].split("@")[0].toLowerCase();
 
   if (cmd === "/start") {
+    // remember who invited this person (link looks like ?start=ref_123)
+    const payload = parts[1] || "";
+    if (payload.startsWith("ref_") && !registered[id]) {
+      const rid = payload.slice(4);
+      if (/^\d{1,20}$/.test(rid) && rid !== id) refPending[id] = rid;
+    }
     if (!registered[id]) return say(chatId, welcomeText(), contactMarkup);
     return say(chatId, "Welcome back, " + name + "! 👋\nTap below to start playing:", playMarkup());
   }
@@ -564,6 +604,19 @@ async function handleUpdate(u) {
   }
   if (cmd === "/play") {
     return say(chatId, "Tap below to play:", playMarkup());
+  }
+  if (cmd === "/invite" || cmd === "/link") {
+    const cnt = invites[id] || 0;
+    const left = REF_EVERY - (cnt % REF_EVERY);
+    const link = "https://t.me/" + BOT_USERNAME + "?start=ref_" + id;
+    return say(
+      chatId,
+      "👥 Your invite link:\n" + link +
+        "\n\nShare it with friends. Each friend who registers with your link counts once." +
+        "\n\nInvited so far: " + cnt +
+        "\nInvites left for your next " + REF_REWARD + " Birr bonus: " + left +
+        "\n\nBonus: " + REF_REWARD + " demo Birr for every " + REF_EVERY + " friends who register."
+    );
   }
   if (cmd === "/balance") {
     const b = wallets[id] === undefined ? START_BALANCE : wallets[id];
@@ -666,6 +719,7 @@ async function setupBot() {
       { command: "start", description: "Start the bot" },
       { command: "play", description: "🎮 Play Game" },
       { command: "balance", description: "💰 Check Balance" },
+      { command: "invite", description: "👥 My invite link" },
       { command: "deposit", description: "💵 Deposit" },
       { command: "withdrawal", description: "🏧 Withdraw" },
       { command: "cancel", description: "❌ Cancel" },
