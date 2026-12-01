@@ -15,7 +15,6 @@ input{-webkit-user-select:text;user-select:text}
 .wallet div{flex:1;background:#1f2937;border-radius:10px;padding:5px;text-align:center;font-size:11px;color:#9ca3af}
 .wallet b{display:block;font-size:16px;color:#facc15}
 #hint{text-align:center;color:#fb923c;font-size:13px;margin-bottom:8px}
-#offline{display:none;text-align:center;background:#7c2d12;color:#fff;border-radius:10px;padding:8px;margin-bottom:8px;font-size:13px}
 #lobbyView{display:block}
 #gameView{display:none}
 #blockbox{display:none;position:fixed;inset:0;background:#111827;z-index:10;align-items:center;justify-content:center;text-align:center;padding:30px;font-size:18px;color:#f87171}
@@ -102,7 +101,6 @@ input{-webkit-user-select:text;user-select:text}
 </div>
 
 <div id="lobbyView">
-  <div id="offline">Host is offline. The game will start when the host comes online.</div>
   <div class="adm" id="admin">
     <div class="admt">Host panel: tap a player to see the last hour of their activity</div>
     <div id="houseline"></div>
@@ -354,7 +352,6 @@ function draw(s){
   if (s.state !== "playing") claimed = false;
   document.getElementById("lobbyView").style.display = lobby ? "block" : "none";
   document.getElementById("gameView").style.display = lobby ? "none" : "block";
-  document.getElementById("offline").style.display = "none"; = (lobby && s.hostOnline === false) ? "block" : "none";
   document.getElementById("pl").textContent = s.players;
   const adm = document.getElementById("admin");
   adm.style.display = s.isAdmin ? "block" : "none";
