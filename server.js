@@ -53,7 +53,7 @@ const MAX_CARDS_PER_PLAYER = 5;
 const MIN_WITHDRAW = 100;
 
 // DEMO BIRR ONLY: not real money
-const STAKE = 5; // per card
+const STAKE = 10; // per card
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
 const MAX_DEPOSIT = 10000;
