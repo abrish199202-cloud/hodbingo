@@ -42,6 +42,59 @@ const DB_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/$/, "");
 const DB_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
 const DB_ON = !!(DB_URL && DB_TOKEN);
 let dbOk = false;
+// Redis helper (Upstash REST)
+async function redis(...cmd) {
+  const r = await fetch(DB_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${DB_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(cmd),
+  });
+  return (await r.json()).result;
+}
+
+const PARSERS = {
+  CBE: (t) => ({
+    ref: (t.match(/\bFT[A-Z0-9]{8,12}\b/i) || [])[0],
+    amount: (t.match(/(?:ETB|Birr)\s*([\d,]+(?:\.\d{1,2})?)/i) || [])[1],
+    isCredit: /credited|received/i.test(t),
+  }),
+  TELEBIRR: (t) => ({
+    ref: (t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) || [])[1],
+    amount: (t.match(/(?:ETB|Birr)\s*([\d,]+(?:\.\d{1,2})?)/i) || [])[1],
+    isCredit: /received/i.test(t),
+  }),
+};
+
+function detectProvider(sender, text) {
+  if (/cbe/i.test(sender)) return "CBE";
+  if (/telebirr|127/i.test(sender) || /telebirr/i.test(text)) return "TELEBIRR";
+  return null;
+}
+
+async function storeSms(sender, message) {
+  const provider = detectProvider(sender, message);
+  if (!provider) return;
+  const p = PARSERS[provider](message);
+  if (!p.ref || !p.amount || !p.isCredit) return;
+  const amount = parseFloat(p.amount.replace(/,/g, ""));
+  await redis("SET", `dep:${provider}:${p.ref.toUpperCase()}`,
+    JSON.stringify({ provider, amount, ts: Date.now() }), "NX");
+}
+
+async function claimDeposit(chatId, userText) {
+  const token = ((userText || "").toUpperCase().match(/[A-Z0-9]{8,14}/) || [])[0];
+  if (!token) return "Send your transaction reference number.";
+  for (const prov of ["CBE", "TELEBIRR"]) {
+    const raw = await redis("GET", `dep:${prov}:${token}`);
+    if (!raw) continue;
+    const won = await redis("SET", `used:${prov}:${token}`, String(chatId), "NX");
+    if (won !== "OK") return "❌ This reference was already used.";
+    const dep = JSON.parse(raw);
+    await addBalance(chatId, dep.amount);   // <- your existing balance function
+    return `✅ ${dep.amount} Birr added via ${dep.provider}.`;
+  }
+  return "⏳ Not found yet. Wait a minute and try again.";
+}
 
 const LOBBY_SECONDS = 30;
 const CALL_SECONDS = 4;
