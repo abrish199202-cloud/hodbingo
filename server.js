@@ -52,8 +52,8 @@ const MAX_CARDS = 200;
 const MAX_CARDS_PER_PLAYER = 5;
 const MIN_WITHDRAW = 100;
 
-// DEMO BIRR ONLY: not real money
-const STAKE = 5; // per card
+//  BIRR ONLY:  real money
+const STAKE = 10; // per card
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
 const MAX_DEPOSIT = 10000;
@@ -438,63 +438,6 @@ function showDepositInfo(chatId, id, bank) {
   return say(chatId, depositText(bank));
 }
 
-// ---------- Auto deposit from TeleBirr SMS ----------
-const SMS_SECRET = process.env.SMS_SECRET || "";
-
-function parseTele(raw) {
-  const t = String(raw || "").replace(/\s+/g, " ").trim();
-  const ref = (t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) || [])[1];
-  if (!ref) return null;
-  const a = parseFloat(((t.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) || [])[1] || "").replace(/,/g, ""));
-  return {
-    ref: ref.toUpperCase(),
-    amount: a > 0 ? a.toFixed(2) : null,
-    received: /You have received/i.test(t),
-  };
-}
-
-async function storeTeleSms(message) {
-  const p = parseTele(message);
-  if (!p || !p.received || !p.amount) return;
-  await dbPipe([["SET", "dep:TELEBIRR:" + p.ref,
-    JSON.stringify({ amount: p.amount, ts: Date.now() }), "NX", "EX", "172800"]]);
-}
-
-async function claimDeposit(from, userText) {
-  if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
-  const id = String(from.id);
-  const p = parseTele(userText);
-  if (!p || p.received)
-    return "❌ I could not read this message. Please paste the full SMS you received when you PAID.";
-  const g = await dbPipe([["GET", "dep:TELEBIRR:" + p.ref]]);
-  const raw = g && g[0] && g[0].result;
-  if (!raw) return "⏳ Not found yet. Wait a minute and send the SMS again.";
-  const dep = JSON.parse(raw);
-  if (Number(dep.amount) > MAX_DEPOSIT) {
-    await forwardToHost(from, "Large Telebirr deposit needs manual check: " + dep.amount + " " + p.ref, "TeleBirr");
-    return "⏳ Large amount. The host will confirm it manually.";
-  }
-  const used = await dbPipe([["SET", "used:TELEBIRR:" + p.ref, id, "NX"]]);
-  if (!used || !used[0] || used[0].result !== "OK") return "❌ This transaction was already used.";
-  const bal = addBalance(id, Number(dep.amount), "deposit TeleBirr");
-  for (const hid of Array.from(ADMINS)) {
-    await say(hid, "💰 Auto deposit: " + dep.amount + " Birr to " + (names[id] || "Player") +
-      " (ID " + id + ") via TeleBirr (" + p.ref + ")");
-  }
-  return "✅ " + dep.amount + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
-}
-
-if (SMS_SECRET) {
-  app.post("/sms/" + SMS_SECRET, async (req, res) => {
-    try {
-      await storeTeleSms(String(req.body.message || ""));
-    } catch (e) {
-      console.log("SMS FAIL", e.message);
-    }
-    res.sendStatus(200);
-  });
-}
-
 // ---------- Withdrawal flow: choose bank, account, amount, then host notification ----------
 const wdState = {}; // telegram id -> { step, bank, account }
 
@@ -585,7 +528,6 @@ const LABELS = {
   host: "Added by host",
   bonus: "Welcome bonus",
   referral: "Referral bonus",
-  "deposit TeleBirr": "Deposit (TeleBirr)",
 };
 
 async function handleUpdate(u) {
@@ -744,20 +686,8 @@ async function handleUpdate(u) {
     return say(chatId, "✅ Your receipt was sent to the host.\nደረሰኝዎ ተልኳል።");
   }
 
-  // pasted SMS: TeleBirr is checked automatically, CBE goes to the host as before
+  // any other typed message (for example a pasted SMS) goes to the host
   if (text && !text.startsWith("/")) {
-    if (bank === "TeleBirr") {
-      const reply = await claimDeposit(m.from, text);
-      if (reply.startsWith("✅")) {
-        delete depState[id];
-        return say(chatId, reply, playMarkup());
-      }
-      if (reply.startsWith("⏳") && !reply.includes("host")) {
-        await forwardToHost(m.from, text, bank);
-        return say(chatId, reply + "\nአልተገኘም፣ ከ1 ደቂቃ በኋላ እንደገና ይላኩ።");
-      }
-      return say(chatId, reply);
-    }
     await forwardToHost(m.from, text, bank);
     return say(chatId, "✅ Your message was sent to the host.\nመልእክትዎ ለአስተዳዳሪው ተልኳል።");
   }
