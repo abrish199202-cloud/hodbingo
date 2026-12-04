@@ -28,12 +28,13 @@ const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "
 const HOST_NAME = "Abrham";
 const CBE_ACCOUNT = "1000304541378";
 const TELE_ACCOUNT = "0962458881";
- const PUBLIC_URL = (
+const PUBLIC_URL = (
   process.env.PUBLIC_URL ||
   process.env.RENDER_EXTERNAL_URL ||
   "https://hodbingo.onrender.com"
 ).replace(/\/$/, "");
 
+// Channel that players must join before they register
 const CHANNEL = "@hodbingo";
 const joinMarkup = {
   inline_keyboard: [
@@ -70,8 +71,8 @@ const MAX_CARDS = 200;
 const MAX_CARDS_PER_PLAYER = 5;
 const MIN_WITHDRAW = 100;
 
-//  BIRR ONLY:  real money
-const STAKE = 10; // per card
+// DEMO BIRR ONLY: not real money
+const STAKE = 5; // per card
 const HOUSE_PERCENT = 20;
 const START_BALANCE = 0;
 const MAX_DEPOSIT = 10000;
@@ -443,7 +444,6 @@ function depositText(bank) {
     "3. አሁን ከታች ባለው የቴሌግራም መላኪያ ላይ ፔስት (paste) በማድረግ ይላኩልኝ።\n\n" +
     "እባክዎን የደረሰዎትን ሙሉ SMS መልእክት በዚህ ይላኩ/@Hodyie!\n" +
     "ዝቅተኛ ማስገባት የሚቻለው 50 ብር ብቻ ነው።\n\n" +
-
     hostLine
   );
 }
@@ -456,6 +456,67 @@ function showDepositInfo(chatId, id, bank) {
   depState[id] = bank;
   return say(chatId, depositText(bank));
 }
+
+// ---------- Auto deposit from TeleBirr SMS ----------
+// The host's Shortcut sends each received TeleBirr SMS to /sms with the header x-sms-secret.
+const SMS_SECRET = process.env.SMS_SECRET || "";
+
+function parseTele(raw) {
+  const t = String(raw || "").replace(/\s+/g, " ").trim();
+  const ref = (t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) || [])[1];
+  if (!ref) return null;
+  const a = parseFloat(((t.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) || [])[1] || "").replace(/,/g, ""));
+  return {
+    ref: ref.toUpperCase(),
+    amount: a > 0 ? a.toFixed(2) : null,
+    received: /You have received/i.test(t),
+  };
+}
+
+async function storeTeleSms(message) {
+  const p = parseTele(message);
+  if (!p || !p.received || !p.amount) return false;
+  await dbPipe([["SET", "dep:TELEBIRR:" + p.ref,
+    JSON.stringify({ amount: p.amount, ts: Date.now() }), "NX", "EX", "172800"]]);
+  return true;
+}
+
+async function claimDeposit(from, userText) {
+  if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
+  const id = String(from.id);
+  const p = parseTele(userText);
+  if (!p || p.received)
+    return "❌ I could not read this message. Please paste the full SMS you received when you PAID.";
+  const g = await dbPipe([["GET", "dep:TELEBIRR:" + p.ref]]);
+  const raw = g && g[0] && g[0].result;
+  if (!raw) return "⏳ Not found yet. Wait a minute and send the SMS again.";
+  const dep = JSON.parse(raw);
+  if (Number(dep.amount) > MAX_DEPOSIT) {
+    await forwardToHost(from, "Large Telebirr deposit needs manual check: " + dep.amount + " " + p.ref, "TeleBirr");
+    return "⏳ Large amount. The host will confirm it manually.";
+  }
+  const used = await dbPipe([["SET", "used:TELEBIRR:" + p.ref, id, "NX"]]);
+  if (!used || !used[0] || used[0].result !== "OK") return "❌ This transaction was already used.";
+  const bal = addBalance(id, Number(dep.amount), "deposit TeleBirr");
+  for (const hid of Array.from(ADMINS)) {
+    await say(hid, "💰 Auto deposit: " + dep.amount + " Birr to " + (names[id] || "Player") +
+      " (ID " + id + ") via TeleBirr (" + p.ref + ")");
+  }
+  return "✅ " + dep.amount + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
+}
+
+// The SMS route always exists. It only accepts requests with the correct secret header.
+app.post("/sms", async (req, res) => {
+  if (!SMS_SECRET || req.get("x-sms-secret") !== SMS_SECRET) {
+    return res.sendStatus(403);
+  }
+  try {
+    await storeTeleSms(String((req.body && req.body.message) || ""));
+  } catch (e) {
+    console.log("SMS FAIL", e.message);
+  }
+  res.sendStatus(200);
+});
 
 // ---------- Withdrawal flow: choose bank, account, amount, then host notification ----------
 const wdState = {}; // telegram id -> { step, bank, account }
@@ -513,8 +574,16 @@ async function handleCallback(q) {
   const chatId = q.message.chat.id;
   const id = String(q.from.id);
   await tg("answerCallbackQuery", { callback_query_id: q.id });
-  if (!registered[id]) return askRegister(chatId, q.from.first_name || "Player");
   const d = q.data || "";
+
+  // "I Joined" button: check channel membership, then show the welcome
+  if (d === "check_join") {
+    if (registered[id]) return say(chatId, "You're already registered. Tap /play to start.");
+    if (await isMember(id)) return say(chatId, welcomeText(), contactMarkup);
+    return say(chatId, "❌ You have not joined the channel yet. Join it, then tap “I Joined” again.", joinMarkup);
+  }
+
+  if (!registered[id]) return askRegister(chatId, q.from.first_name || "Player");
   if (d === "cancel") {
     delete wdState[id];
     delete depState[id];
@@ -615,7 +684,6 @@ async function handleUpdate(u) {
         joinMarkup
       );
     }
-
     return say(chatId, "Welcome back, " + name + "! 👋\nTap below to start playing:", playMarkup());
   }
   if (!registered[id]) return askRegister(chatId, name);
@@ -703,6 +771,16 @@ async function handleUpdate(u) {
   }
 
   const bank = depState[id];
+
+  // TeleBirr: the player pastes the SMS and the amount is credited automatically
+  if (bank === "TeleBirr" && text && !text.startsWith("/")) {
+    const reply = await claimDeposit(m.from, text);
+    if (reply.startsWith("✅")) {
+      delete depState[id];
+      return say(chatId, reply, playMarkup());
+    }
+    return say(chatId, reply);
+  }
 
   // receipt photos or documents go to the host
   if (m.photo || m.document) {
