@@ -28,11 +28,29 @@ const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "
 const HOST_NAME = "Abrham";
 const CBE_ACCOUNT = "1000304541378";
 const TELE_ACCOUNT = "0962458881";
-const PUBLIC_URL = (
+ const PUBLIC_URL = (
   process.env.PUBLIC_URL ||
   process.env.RENDER_EXTERNAL_URL ||
   "https://hodbingo.onrender.com"
 ).replace(/\/$/, "");
+
+const CHANNEL = "@hodbingo";
+const joinMarkup = {
+  inline_keyboard: [
+    [{ text: "📢 Join Channel", url: "https://t.me/hodbingo" }],
+    [{ text: "✅ I Joined", callback_data: "check_join" }],
+  ],
+};
+
+async function isMember(userId) {
+  const r = await tg("getChatMember", {
+    chat_id: CHANNEL,
+    user_id: userId,
+  });
+  const status = r && r.result && r.result.status;
+  return status === "member" || status === "administrator" || status === "creator";
+}
+
 const HOOK_SECRET = BOT_TOKEN
   ? crypto.createHash("sha256").update(BOT_TOKEN).digest("hex").slice(0, 40)
   : "";
