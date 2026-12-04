@@ -1078,9 +1078,30 @@ wss.on("connection", (ws) => {
         sendTo(ws, { type: "badamount" });
         return;
       }
-      addBalance(target, amt, "host");
+      const newBalance = addBalance(target, amt, "host");
       console.log("HOST ADD", ws.tgId, "->", target, amt);
       broadcast();
+
+      if (amt >= 100) {
+        await say(
+          target,
+          "🎉 እንኳን ደህና መጡ! ሽልማትዎ ተቀብለዋል።\n\n" +
+          "💵 የተቀበሉት መጠን: " + amt + " ብር\n" +
+          "💰 አሁን ያለዎት ሒሳብ: " + newBalance + " ብር\n\n" +
+          "ጨዋታውን ይቀጥሉ!"
+        );
+      }
+
+      if (amt <= -100) {
+        await say(
+          target,
+          "✅ ወጪዎ ተጠናቋል።\n\n" +
+          "💵 የተቀበሉት መጠን: " + Math.abs(amt) + " ብር\n" +
+          "💰 አሁን ያለዎት ሒሳብ: " + newBalance + " ብር\n\n" +
+          "እንኳን ደህና መጡ!"
+        );
+      }
+
     } else if (d.type === "pick" && state === "lobby") {
       const n = Number(d.n);
       if (!Number.isInteger(n) || n < 1 || n > MAX_CARDS) return;
