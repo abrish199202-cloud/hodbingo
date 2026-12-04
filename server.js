@@ -530,7 +530,7 @@ function validAccount(bank, s) {
 function showWithdrawMenu(chatId, id) {
   const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
   if (bal < MIN_WITHDRAW) {
-    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ100 ብር በታች ነው።");
+    return say(chatId, "Your balance is under 300 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ300 ብር በታች ነው።");
   }
   return say(chatId, "🏧 ገንዘብ ለማውጣት ባንክ ይምረጡ:\nSelect the bank for your withdrawal:", bankMarkup("wd"));
 }
