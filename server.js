@@ -607,7 +607,15 @@ async function handleUpdate(u) {
       const rid = payload.slice(4);
       if (/^\d{1,20}$/.test(rid) && rid !== id) refPending[id] = rid;
     }
-    if (!registered[id]) return say(chatId, welcomeText(), contactMarkup);
+    if (!registered[id]) {
+      if (await isMember(id)) return say(chatId, welcomeText(), contactMarkup);
+      return say(
+        chatId,
+        "እባክዎን በመጀመሪያ ቻናላችን ይቀላቀሉ።\n\nከተቀላቀሉ በኋላ “I Joined” ይንኩ።",
+        joinMarkup
+      );
+    }
+
     return say(chatId, "Welcome back, " + name + "! 👋\nTap below to start playing:", playMarkup());
   }
   if (!registered[id]) return askRegister(chatId, name);
