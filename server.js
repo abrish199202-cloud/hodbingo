@@ -69,7 +69,7 @@ const MIN_PLAYERS = 1; // testing now, later 2 or more
 const LINES_TO_WIN = 2;
 const MAX_CARDS = 200;
 const MAX_CARDS_PER_PLAYER = 5;
-const MIN_WITHDRAW = 100;
+const MIN_WITHDRAW = 300;
 
 // DEMO BIRR ONLY: not real money
 const STAKE = 10; // per card
