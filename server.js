@@ -456,9 +456,10 @@ function showDepositInfo(chatId, id, bank) {
   return say(chatId, depositText(bank));
 }
 
-// ---------- Auto deposit from TeleBirr SMS ----------
-// The host's Shortcut sends each received TeleBirr SMS to /sms with the header x-sms-secret.
-// The SMS is stored, then whoever claims the transaction number (or SMS) first gets the credit.
+// ---------- Automatic TeleBirr deposits ----------
+// The host's phone stores each received TeleBirr SMS through /sms (header x-sms-secret).
+// A player who sends the transaction number (or SMS) is credited automatically:
+// right away if the SMS is already stored, or as soon as it arrives if it is not yet.
 const SMS_SECRET = process.env.SMS_SECRET || "";
 
 // Reads the reference and amount from a TeleBirr SMS, or a bare transaction number
@@ -488,38 +489,69 @@ function parseTele(raw) {
   };
 }
 
-// Stores a received TeleBirr SMS from the host's phone so it can be claimed
+// Credits a player once for a transaction, and returns the message for them
+async function creditTele(id, ref, amountStr) {
+  const used = await dbPipe([["SET", "used:TELEBIRR:" + ref, id, "NX"]]);
+  if (!used || !used[0] || used[0].result !== "OK") return null;
+  const bal = addBalance(id, Number(amountStr), "deposit TeleBirr");
+  return "✅ " + amountStr + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
+}
+
+// Stores a received TeleBirr SMS from the host's phone and credits a waiting player
 async function storeTeleSms(message) {
   const p = parseTele(message);
   if (!p || !p.received || !p.amount) return false;
   await dbPipe([["SET", "dep:TELEBIRR:" + p.ref,
     JSON.stringify({ amount: p.amount, ts: Date.now() }), "NX", "EX", "172800"]]);
+  // if a player is already waiting for this transaction, credit them now
+  const w = await dbPipe([["GET", "pend:TELEBIRR:" + p.ref]]);
+  const waitingId = w && w[0] && w[0].result;
+  if (waitingId && Number(p.amount) <= MAX_DEPOSIT) {
+    const text = await creditTele(waitingId, p.ref, p.amount);
+    if (text) {
+      await dbPipe([["DEL", "pend:TELEBIRR:" + p.ref]]);
+      await say(waitingId, text, playMarkup());
+      for (const hid of Array.from(ADMINS)) {
+        await say(hid, "💰 Auto deposit: " + p.amount + " Birr to " +
+          (names[waitingId] || "Player") + " (ID " + waitingId + ") via TeleBirr (" + p.ref + ")");
+      }
+    }
+  }
   return true;
 }
 
-// A player claims a stored transaction. Each transaction can be claimed only once.
+// A player sends a transaction number or SMS. Credit now if stored, otherwise wait for it.
 async function claimDeposit(from, userText) {
   if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
   const id = String(from.id);
   const p = parseTele(userText);
   if (!p || p.received)
-    return "❌ I could not read this message. Please send the transaction number or the full SMS you received when you PAID.";
+    return "❌ I could not read this message. Please paste the SMS you received when you PAID.";
+  const usedBefore = await dbPipe([["GET", "used:TELEBIRR:" + p.ref]]);
+  if (usedBefore && usedBefore[0] && usedBefore[0].result)
+    return "❌ This transaction was already used.";
   const g = await dbPipe([["GET", "dep:TELEBIRR:" + p.ref]]);
   const raw = g && g[0] && g[0].result;
-  if (!raw) return "⏳ Not found yet. Wait a minute and send it again.";
+  if (!raw) {
+    // not stored yet: hold this claim for this Telegram account
+    const set = await dbPipe([["SET", "pend:TELEBIRR:" + p.ref, id, "NX", "EX", "172800"]]);
+    if (set && set[0] && set[0].result === "OK")
+      return "⏳ Got it. Your balance will be added automatically as soon as this transfer is confirmed. You don't need to send anything else.";
+    return "⏳ This transaction is already waiting for confirmation.";
+  }
   const dep = JSON.parse(raw);
   if (Number(dep.amount) > MAX_DEPOSIT) {
     await forwardToHost(from, "Large Telebirr deposit needs manual check: " + dep.amount + " " + p.ref, "TeleBirr");
     return "⏳ Large amount. The host will confirm it manually.";
   }
-  const used = await dbPipe([["SET", "used:TELEBIRR:" + p.ref, id, "NX"]]);
-  if (!used || !used[0] || used[0].result !== "OK") return "❌ This transaction was already used.";
-  const bal = addBalance(id, Number(dep.amount), "deposit TeleBirr");
+  const text = await creditTele(id, p.ref, dep.amount);
+  if (!text) return "❌ This transaction was already used.";
+  await dbPipe([["DEL", "pend:TELEBIRR:" + p.ref]]);
   for (const hid of Array.from(ADMINS)) {
-    await say(hid, "💰 Deposit claimed: " + dep.amount + " Birr to " + (names[id] || "Player") +
+    await say(hid, "💰 Auto deposit: " + dep.amount + " Birr to " + (names[id] || "Player") +
       " (ID " + id + ") via TeleBirr (" + p.ref + ")");
   }
-  return "✅ " + dep.amount + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
+  return text;
 }
 
 // The SMS route logs each request, then accepts only the correct secret header.
