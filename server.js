@@ -427,8 +427,9 @@ async function creditReferral(refBy, friendName) {
   await say(refBy, msg);
 }
 
-// ---------- Deposit flow: choose bank, see account info, then paste the SMS ----------
+// ---------- Deposit flow: choose bank, see account info, then send the SMS ----------
 const depState = {}; // telegram id -> "CBE" or "TeleBirr"
+const cbeWait = {}; // telegram id -> { ref, text } waiting for the amount the player deposited
 
 function depositText(bank) {
   const isCbe = bank === "CBE";
@@ -456,25 +457,22 @@ function showDepositInfo(chatId, id, bank) {
   return say(chatId, depositText(bank));
 }
 
-// ---------- TeleBirr deposits: automatic when the host's SMS is stored, otherwise host Confirm ----------
+// ---------- Deposits: TeleBirr is automatic when the host's SMS is stored, CBE is confirmed by the host ----------
 // The host's phone stores each received TeleBirr SMS through /sms (header x-sms-secret).
 const SMS_SECRET = process.env.SMS_SECRET || "";
 
-// Reads the reference and amount from a TeleBirr SMS, or a bare transaction number
+// Reads the reference and amount from a TeleBirr SMS (English or Amharic), or a bare transaction number
 function parseTele(raw) {
   const t = String(raw || "").replace(/\s+/g, " ").trim();
-  // player sends only the transaction number, e.g. DL566I660
   if (/^[A-Z0-9]{8,14}$/i.test(t)) {
     return { ref: t.toUpperCase(), amount: null, received: false };
   }
-  // reference: English "transaction number/id" or Amharic "ቁጥርዎ"
   const ref = (
     t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) ||
     t.match(/ቁጥርዎ\s*([A-Z0-9]{8,14})/i) ||
     []
   )[1];
   if (!ref) return null;
-  // amount: "ETB 5.00", "5.00 ETB" or "5.00 ብር"
   const m =
     t.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) ||
     t.match(/([\d,]+(?:\.\d{1,2})?)\s*(?:ETB|ብር)/i) ||
@@ -487,28 +485,92 @@ function parseTele(raw) {
   };
 }
 
-// Credits a player once for a transaction, and returns the message for them
-async function creditTele(id, ref, amountStr) {
-  const used = await dbPipe([["SET", "used:TELEBIRR:" + ref, id, "NX"]]);
-  if (!used || !used[0] || used[0].result !== "OK") return null;
-  const bal = addBalance(id, Number(amountStr), "deposit TeleBirr");
-  return "✅ " + amountStr + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
+// Reference number from a CBE SMS. If none is found, a fingerprint of the text is used.
+function cbeRef(t) {
+  const s = String(t || "");
+  const m = s.match(/(?:ref|reference|transaction|txn|ቁጥር)[^A-Za-z0-9]{0,15}([A-Za-z0-9]{6,})/i);
+  if (m) return m[1].toUpperCase();
+  return "CBE" + crypto.createHash("sha1").update(s).digest("hex").slice(0, 10).toUpperCase();
 }
 
-// Stores a received TeleBirr SMS from the host's phone and credits a waiting claim
+// Credits a player once for a transaction key such as "TELEBIRR:DL606IOZBG" or "CBE:..."
+async function creditTele(id, key, amountStr) {
+  const used = await dbPipe([["SET", "used:" + key, id, "NX"]]);
+  if (!used || !used[0] || used[0].result !== "OK") return null;
+  const bank = key.split(":")[0];
+  const label = bank === "CBE" ? "CBE" : "TeleBirr";
+  const bal = addBalance(id, Number(amountStr), "deposit " + label);
+  return "✅ " + amountStr + " Birr added via " + label + ".\nBalance: " + bal + " Birr";
+}
+
+// Sends a deposit request to the host with Confirm / Reject buttons
+async function submitClaim(from, bank, ref, text, amount, note) {
+  const id = String(from.id);
+  const key = bank + ":" + ref;
+  const usedBefore = await dbPipe([["GET", "used:" + key]]);
+  if (usedBefore && usedBefore[0] && usedBefore[0].result)
+    return "❌ This transaction was already used.";
+  const set = await dbPipe([["SET", "claim:" + key,
+    JSON.stringify({ id: id, amount: amount, ref: ref, bank: bank }), "NX", "EX", "172800"]]);
+  if (!set || !set[0] || set[0].result !== "OK")
+    return "⏳ This transaction is already waiting for the host to confirm.";
+  const who = names[id] || from.first_name || "Player";
+  for (const hid of Array.from(ADMINS)) {
+    await tg("sendMessage", {
+      chat_id: hid,
+      text: "💳 " + bank + " deposit request\n" + who + " (ID " + id + ")\n" +
+        "Amount: " + amount + " Birr\nReference: " + ref + "\n" + note +
+        "\n\n" + String(text || "").slice(0, 300),
+      reply_markup: { inline_keyboard: [[
+        { text: "✅ Confirm", callback_data: "ok:" + key },
+        { text: "❌ Reject", callback_data: "no:" + key },
+      ]] },
+    });
+  }
+  return "⏳ Your request was sent to the host. Your balance will be added as soon as it is confirmed.";
+}
+
+// TeleBirr: credit now if the host's SMS is stored, otherwise send a request to the host
+async function claimDeposit(from, userText) {
+  if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
+  const id = String(from.id);
+  const p = parseTele(userText);
+  if (!p || p.received)
+    return "❌ I could not read this message. Please paste the SMS you received when you PAID.";
+  const key = "TELEBIRR:" + p.ref;
+  const g = await dbPipe([["GET", "dep:" + key]]);
+  const raw = g && g[0] && g[0].result;
+  if (raw) {
+    const dep = JSON.parse(raw);
+    if (Number(dep.amount) <= MAX_DEPOSIT) {
+      const text = await creditTele(id, key, dep.amount);
+      if (!text) return "❌ This transaction was already used.";
+      for (const hid of Array.from(ADMINS)) {
+        await say(hid, "💰 Auto deposit: " + dep.amount + " Birr to " + (names[id] || "Player") +
+          " (ID " + id + ") via TeleBirr (" + p.ref + ")");
+      }
+      return text;
+    }
+  }
+  if (!p.amount) return "❌ I could not find the amount. Paste the full SMS.";
+  return submitClaim(from, "TELEBIRR", p.ref, userText, p.amount,
+    raw ? "✔ Seen in host SMS" : "⚠ Not seen in host SMS yet");
+}
+
+// Stores a received TeleBirr SMS from the host's phone, and credits a waiting claim automatically
 async function storeTeleSms(message) {
   const p = parseTele(message);
   if (!p || !p.received || !p.amount) return false;
-  await dbPipe([["SET", "dep:TELEBIRR:" + p.ref,
+  const key = "TELEBIRR:" + p.ref;
+  await dbPipe([["SET", "dep:" + key,
     JSON.stringify({ amount: p.amount, ts: Date.now() }), "NX", "EX", "172800"]]);
-  // a player is already waiting for this transaction (they sent it before the SMS arrived)
-  const w = await dbPipe([["GET", "claim:TELEBIRR:" + p.ref]]);
+  const w = await dbPipe([["GET", "claim:" + key]]);
   const raw = w && w[0] && w[0].result;
   if (raw && Number(p.amount) <= MAX_DEPOSIT) {
     const c = JSON.parse(raw);
-    const text = await creditTele(c.id, p.ref, p.amount);
+    const text = await creditTele(c.id, key, p.amount);
     if (text) {
-      await dbPipe([["DEL", "claim:TELEBIRR:" + p.ref]]);
+      await dbPipe([["DEL", "claim:" + key]]);
       await say(c.id, text, playMarkup());
       for (const hid of Array.from(ADMINS)) {
         await say(hid, "💰 Auto deposit: " + p.amount + " Birr to " +
@@ -517,43 +579,6 @@ async function storeTeleSms(message) {
     }
   }
   return true;
-}
-
-// A player sends a transaction number or SMS. The host gets a request with Confirm / Reject.
-// If the host's SMS is already stored, the request is marked as seen.
-async function claimDeposit(from, userText) {
-  if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
-  const id = String(from.id);
-  const p = parseTele(userText);
-  if (!p || p.received)
-    return "❌ I could not read this message. Please paste the SMS you received when you PAID.";
-  const usedBefore = await dbPipe([["GET", "used:TELEBIRR:" + p.ref]]);
-  if (usedBefore && usedBefore[0] && usedBefore[0].result)
-    return "❌ This transaction was already used.";
-  const g = await dbPipe([["GET", "dep:TELEBIRR:" + p.ref]]);
-  const raw = g && g[0] && g[0].result;
-  const amount = raw ? JSON.parse(raw).amount : p.amount;
-  if (!amount) return "❌ I could not find the amount. Paste the full SMS.";
-  if (Number(amount) > MAX_DEPOSIT)
-    return "⏳ Large amount. The host will confirm it manually.";
-  const set = await dbPipe([["SET", "claim:TELEBIRR:" + p.ref,
-    JSON.stringify({ id: id, amount: amount }), "NX", "EX", "172800"]]);
-  if (!set || !set[0] || set[0].result !== "OK")
-    return "⏳ This transaction is already waiting for the host to confirm.";
-  const who = names[id] || from.first_name || "Player";
-  for (const hid of Array.from(ADMINS)) {
-    await tg("sendMessage", {
-      chat_id: hid,
-      text: "💳 Deposit request\n" + who + " (ID " + id + ")\nAmount: " + amount +
-        " Birr\nTransaction: " + p.ref +
-        (raw ? "\n✔ Seen in host SMS" : "\n⚠ Not seen in host SMS yet"),
-      reply_markup: { inline_keyboard: [[
-        { text: "✅ Confirm", callback_data: "ok:" + p.ref },
-        { text: "❌ Reject", callback_data: "no:" + p.ref },
-      ]] },
-    });
-  }
-  return "⏳ Your request was sent to the host. Your balance will be added as soon as it is confirmed.";
 }
 
 // The SMS route logs each request, then accepts only the correct secret header.
@@ -634,20 +659,20 @@ async function handleCallback(q) {
   // host pressed Confirm or Reject on a deposit request
   if (d.startsWith("ok:") || d.startsWith("no:")) {
     if (!ADMINS.has(id)) return;
-    const ref = d.slice(3);
-    const g = await dbPipe([["GET", "claim:TELEBIRR:" + ref]]);
+    const key = d.slice(3);
+    const g = await dbPipe([["GET", "claim:" + key]]);
     const raw = g && g[0] && g[0].result;
     if (!raw) return say(chatId, "This request was already handled or expired.");
     const c = JSON.parse(raw);
-    await dbPipe([["DEL", "claim:TELEBIRR:" + ref]]);
+    await dbPipe([["DEL", "claim:" + key]]);
     if (d.startsWith("no:")) {
-      await say(c.id, "❌ Your deposit (" + ref + ") was not confirmed. Contact the host if this is wrong.");
-      return say(chatId, "Rejected " + ref);
+      await say(c.id, "❌ Your deposit (" + c.ref + ") was not confirmed. Contact the host if this is wrong.");
+      return say(chatId, "Rejected " + c.ref);
     }
-    const text = await creditTele(c.id, ref, c.amount);
+    const text = await creditTele(c.id, key, c.amount);
     if (!text) return say(chatId, "Already credited.");
     await say(c.id, text, playMarkup());
-    return say(chatId, "Confirmed " + ref + " for ID " + c.id);
+    return say(chatId, "Confirmed " + c.ref + " for ID " + c.id + " (" + c.amount + " Birr)");
   }
 
   // "I Joined" button: check channel membership, then show the welcome
@@ -661,6 +686,7 @@ async function handleCallback(q) {
   if (d === "cancel") {
     delete wdState[id];
     delete depState[id];
+    delete cbeWait[id];
     return say(chatId, "❌ ተሰርዟል / Cancelled. Tap /play to start.");
   }
   if (d === "dep" || d === "dep_menu") return showDepositMenu(chatId);
@@ -690,6 +716,8 @@ const LABELS = {
   host: "Added by host",
   bonus: "Welcome bonus",
   referral: "Referral bonus",
+  "deposit TeleBirr": "Deposit (TeleBirr)",
+  "deposit CBE": "Deposit (CBE)",
 };
 
 async function handleUpdate(u) {
@@ -766,6 +794,7 @@ async function handleUpdate(u) {
   if (text.startsWith("/")) {
     delete wdState[id];
     delete depState[id];
+    delete cbeWait[id];
   }
 
   if (cmd === "/cancel") {
@@ -846,7 +875,27 @@ async function handleUpdate(u) {
 
   const bank = depState[id];
 
-  // TeleBirr: the player sends the transaction number (or SMS) and the amount is credited
+  // CBE: the player sends the SMS first, then the amount they deposited
+  if (bank === "CBE" && text && !text.startsWith("/")) {
+    if (cbeWait[id]) {
+      const amt = Number(text.replace(/,/g, "").trim());
+      if (!Number.isFinite(amt) || amt <= 0 || amt > MAX_DEPOSIT)
+        return say(chatId, "Please type only the amount in Birr, for example 100.\nየብሩን መጠን ብቻ በቁጥር ይላኩ፣ ለምሳሌ 100");
+      const w = cbeWait[id];
+      delete cbeWait[id];
+      delete depState[id];
+      const reply = await submitClaim(m.from, "CBE", w.ref, w.text, amt.toFixed(2),
+        "⚠ Check your CBE account before confirming");
+      return say(chatId, reply);
+    }
+    const ref = cbeRef(text);
+    cbeWait[id] = { ref: ref, text: text.slice(0, 300) };
+    return say(chatId,
+      "How much ETB did you deposit? Type only the amount, for example 100.\n" +
+      "ምን ያክል ብር አስገቡ? የብሩን መጠን ብቻ ይላኩ፣ ለምሳሌ 100");
+  }
+
+  // TeleBirr: the player sends the SMS or transaction number and the amount is credited
   if (bank === "TeleBirr" && text && !text.startsWith("/")) {
     const reply = await claimDeposit(m.from, text);
     if (reply.startsWith("✅")) {
@@ -865,7 +914,7 @@ async function handleUpdate(u) {
     return say(chatId, "✅ Your receipt was sent to the host.\nደረሰኝዎ ተልኳል።");
   }
 
-  // any other typed message (for example a pasted SMS) goes to the host
+  // any other typed message goes to the host
   if (text && !text.startsWith("/")) {
     await forwardToHost(m.from, text, bank);
     return say(chatId, "✅ Your message was sent to the host.\nመልእክትዎ ለአስተዳዳሪው ተልኳል።");
