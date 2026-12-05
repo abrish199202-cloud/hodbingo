@@ -458,11 +458,16 @@ function showDepositInfo(chatId, id, bank) {
 
 // ---------- Auto deposit from TeleBirr SMS ----------
 // The host's Shortcut sends each received TeleBirr SMS to /sms with the header x-sms-secret.
+// The SMS is stored, then whoever claims the transaction number (or SMS) first gets the credit.
 const SMS_SECRET = process.env.SMS_SECRET || "";
 
-// Reads the reference number and amount from English or Amharic TeleBirr SMS
+// Reads the reference and amount from a TeleBirr SMS, or a bare transaction number
 function parseTele(raw) {
   const t = String(raw || "").replace(/\s+/g, " ").trim();
+  // player sends only the transaction number, e.g. DL566I660
+  if (/^[A-Z0-9]{8,14}$/i.test(t)) {
+    return { ref: t.toUpperCase(), amount: null, received: false };
+  }
   // reference: English "transaction number/id" or Amharic "ቁጥርዎ"
   const ref = (
     t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) ||
@@ -483,6 +488,7 @@ function parseTele(raw) {
   };
 }
 
+// Stores a received TeleBirr SMS from the host's phone so it can be claimed
 async function storeTeleSms(message) {
   const p = parseTele(message);
   if (!p || !p.received || !p.amount) return false;
@@ -491,15 +497,16 @@ async function storeTeleSms(message) {
   return true;
 }
 
+// A player claims a stored transaction. Each transaction can be claimed only once.
 async function claimDeposit(from, userText) {
   if (!dbOk) return "⚠️ Deposit is temporarily unavailable.";
   const id = String(from.id);
   const p = parseTele(userText);
   if (!p || p.received)
-    return "❌ I could not read this message. Please paste the full SMS you received when you PAID.";
+    return "❌ I could not read this message. Please send the transaction number or the full SMS you received when you PAID.";
   const g = await dbPipe([["GET", "dep:TELEBIRR:" + p.ref]]);
   const raw = g && g[0] && g[0].result;
-  if (!raw) return "⏳ Not found yet. Wait a minute and send the SMS again.";
+  if (!raw) return "⏳ Not found yet. Wait a minute and send it again.";
   const dep = JSON.parse(raw);
   if (Number(dep.amount) > MAX_DEPOSIT) {
     await forwardToHost(from, "Large Telebirr deposit needs manual check: " + dep.amount + " " + p.ref, "TeleBirr");
@@ -509,13 +516,13 @@ async function claimDeposit(from, userText) {
   if (!used || !used[0] || used[0].result !== "OK") return "❌ This transaction was already used.";
   const bal = addBalance(id, Number(dep.amount), "deposit TeleBirr");
   for (const hid of Array.from(ADMINS)) {
-    await say(hid, "💰 Auto deposit: " + dep.amount + " Birr to " + (names[id] || "Player") +
+    await say(hid, "💰 Deposit claimed: " + dep.amount + " Birr to " + (names[id] || "Player") +
       " (ID " + id + ") via TeleBirr (" + p.ref + ")");
   }
   return "✅ " + dep.amount + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
 }
 
-// The SMS route always exists. It logs each request, then accepts only the correct secret header.
+// The SMS route logs each request, then accepts only the correct secret header.
 app.post("/sms", async (req, res) => {
   const msg = String((req.body && req.body.message) || "");
   const secretOk = !!SMS_SECRET && req.get("x-sms-secret") === SMS_SECRET;
@@ -786,7 +793,7 @@ async function handleUpdate(u) {
 
   const bank = depState[id];
 
-  // TeleBirr: the player pastes the SMS and the amount is credited automatically
+  // TeleBirr: the player sends the transaction number (or SMS) and the amount is credited
   if (bank === "TeleBirr" && text && !text.startsWith("/")) {
     const reply = await claimDeposit(m.from, text);
     if (reply.startsWith("✅")) {
