@@ -515,13 +515,17 @@ async function claimDeposit(from, userText) {
   return "✅ " + dep.amount + " Birr added via TeleBirr.\nBalance: " + bal + " Birr";
 }
 
-// The SMS route always exists. It only accepts requests with the correct secret header.
+// The SMS route always exists. It logs each request, then accepts only the correct secret header.
 app.post("/sms", async (req, res) => {
-  if (!SMS_SECRET || req.get("x-sms-secret") !== SMS_SECRET) {
+  const msg = String((req.body && req.body.message) || "");
+  const secretOk = !!SMS_SECRET && req.get("x-sms-secret") === SMS_SECRET;
+  console.log("SMS HIT secret=" + secretOk + " length=" + msg.length + " start=" + msg.slice(0, 40));
+  if (!secretOk) {
     return res.sendStatus(403);
   }
   try {
-    await storeTeleSms(String((req.body && req.body.message) || ""));
+    const stored = await storeTeleSms(msg);
+    console.log("SMS STORED=" + stored + " parsed=" + JSON.stringify(parseTele(msg)));
   } catch (e) {
     console.log("SMS FAIL", e.message);
   }
