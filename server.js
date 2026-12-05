@@ -364,12 +364,12 @@ const bankMarkup = (prefix) => ({
   ],
 });
 
-// Welcome shown when a new person presses /start (exact wording)
+// Welcome shown when a new person presses /start (exact wording, with the bonus amount)
 function welcomeText() {
   return (
     "🎉 እንኳን ወደ ሆድ  ቢንጎ በደህና መጡ!\n\n" +
     "ሆድ  ቢንጎ አዲሱ የቀጥታ የቢንጎ ጨዋታ ነው — እውነተኛ ሽልማት፣ ቀጥታ ዙሮች እና ደስታ! 🎮\n\n" +
-    "🎁 አሁኑኑ ይመዝገቡ እና 10 ETB የእንኳን ደህና መጡ ቦነስ ያግኙ!\n\n" +
+    "🎁 አሁኑኑ ይመዝገቡ እና " + WELCOME_BIRR + " demo Birr የእንኳን ደህና መጡ ቦነስ ያግኙ!\n\n" +
     "ለመጀመር ከታች ባለው ቁልፍ ስልክ ቁጥርዎን ለመላክ ይንኩ"
   );
 }
@@ -427,7 +427,7 @@ async function creditReferral(refBy, friendName) {
   await say(refBy, msg);
 }
 
-// ---------- Deposit flow: choose bank, see account info, send SMS or receipt ----------
+// ---------- Deposit flow: choose bank, see account info, then paste the SMS ----------
 const depState = {}; // telegram id -> "CBE" or "TeleBirr"
 
 function depositText(bank) {
@@ -529,7 +529,7 @@ function validAccount(bank, s) {
 function showWithdrawMenu(chatId, id) {
   const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
   if (bal < MIN_WITHDRAW) {
-    return say(chatId, "Your balance is under 300 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ300 ብር በታች ነው።");
+    return say(chatId, "Your balance is under " + MIN_WITHDRAW + " Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ" + MIN_WITHDRAW + " ብር በታች ነው።");
   }
   return say(chatId, "🏧 ገንዘብ ለማውጣት ባንክ ይምረጡ:\nSelect the bank for your withdrawal:", bankMarkup("wd"));
 }
@@ -537,7 +537,7 @@ function showWithdrawMenu(chatId, id) {
 function startWithdraw(chatId, id, bank) {
   const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
   if (bal < MIN_WITHDRAW) {
-    return say(chatId, "Your balance is under 100 Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ100 ብር በታች ነው።");
+    return say(chatId, "Your balance is under " + MIN_WITHDRAW + " Birr. You can't withdraw yet.\nየአካውንትዎ ቀሪ ሒሳብ ከ" + MIN_WITHDRAW + " ብር በታች ነው።");
   }
   wdState[id] = { step: "account", bank: bank };
   const label = bank === "CBE" ? "CBE" : "tele";
@@ -601,7 +601,7 @@ async function handleCallback(q) {
     const bal = wallets[id] === undefined ? START_BALANCE : wallets[id];
     return say(
       chatId,
-      "How many demo Birr do you want to withdraw? (minimum 100, your balance is " + bal + ")\nምን ያክል ብር ነው ወጭ ማረግ የፈለጉ (ዝቅተኛ ማውጣት የሚቻል 100 ብር , አሁን ያለው መጠን " + bal + " ነው)"
+      "How many demo Birr do you want to withdraw? (minimum " + MIN_WITHDRAW + ", your balance is " + bal + ")\nምን ያክል ብር ነው ወጭ ማረግ የፈለጉ (ዝቅተኛ ማውጣት የሚቻል " + MIN_WITHDRAW + " ብር , አሁን ያለው መጠን " + bal + " ነው)"
     );
   }
   return showDepositMenu(chatId);
@@ -760,7 +760,7 @@ async function handleUpdate(u) {
     }
     const amt = Math.trunc(Number(text));
     if (!Number.isFinite(amt) || amt < MIN_WITHDRAW || amt > bal) {
-      return say(chatId, "Please type a number from 100 up to your balance (" + bal + ").\nበቂ መጠን የለም");
+      return say(chatId, "Please type a number from " + MIN_WITHDRAW + " up to your balance (" + bal + ").\nበቂ መጠን የለም");
     }
     const bank = st.bank;
     const account = st.account;
