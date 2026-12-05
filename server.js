@@ -460,11 +460,22 @@ function showDepositInfo(chatId, id, bank) {
 // The host's Shortcut sends each received TeleBirr SMS to /sms with the header x-sms-secret.
 const SMS_SECRET = process.env.SMS_SECRET || "";
 
+// Reads the reference number and amount from English or Amharic TeleBirr SMS
 function parseTele(raw) {
   const t = String(raw || "").replace(/\s+/g, " ").trim();
-  const ref = (t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) || [])[1];
+  // reference: English "transaction number/id" or Amharic "ቁጥርዎ"
+  const ref = (
+    t.match(/transaction (?:number|id)(?: is)?[:\s]*([A-Z0-9]{8,14})/i) ||
+    t.match(/ቁጥርዎ\s*([A-Z0-9]{8,14})/i) ||
+    []
+  )[1];
   if (!ref) return null;
-  const a = parseFloat(((t.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) || [])[1] || "").replace(/,/g, ""));
+  // amount: "ETB 5.00", "5.00 ETB" or "5.00 ብር"
+  const m =
+    t.match(/ETB\s*([\d,]+(?:\.\d{1,2})?)/i) ||
+    t.match(/([\d,]+(?:\.\d{1,2})?)\s*(?:ETB|ብር)/i) ||
+    [];
+  const a = parseFloat((m[1] || "").replace(/,/g, ""));
   return {
     ref: ref.toUpperCase(),
     amount: a > 0 ? a.toFixed(2) : null,
