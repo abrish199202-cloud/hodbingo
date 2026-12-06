@@ -18,7 +18,7 @@ const BLOCKED = new Set(idList(process.env.BLOCKED_IDS));
 const ALLOWED = new Set(idList(process.env.ALLOWED_IDS));
 const ADMINS = new Set(idList(process.env.ADMIN_IDS));
 const INVITE_ONLY = process.env.ACCESS_MODE === "invite";
-const WELCOME_BIRR = 5; // bonus for each new player who registers
+const WELCOME_BIRR = 10; // bonus for each new player who registers
 const REF_EVERY = 5; // this many friends who register...
 const REF_REWARD = 10; // ...give the referrer this many demo Birr
 const HOST_USERNAME = /^[A-Za-z0-9_]{4,32}$/.test(process.env.HOST_USERNAME || "")
